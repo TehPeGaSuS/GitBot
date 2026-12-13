@@ -264,8 +264,13 @@ Pass one or more to `!webhook events <hook> <category ...>`:
 | `repo` | create, delete, release, fork |
 | `star` | watch (GitHub star) |
 | `team` | membership changes |
+| `ci` | GitHub Actions: every finished workflow run (`workflow_run`) |
+| `ci-failures` | GitHub Actions: only failed, timed-out or failed-to-start runs |
 
-Default: `ping code pr issue repo`
+Default: `ping code pr issue repo`. `ci` and `ci-failures` are not in the
+default set; add one to a hook to get build results, e.g.
+`[CI @bf569f3 main] Windows CI passed - <link>`. The hook's branch filter
+applies to the run's branch.
 
 ---
 

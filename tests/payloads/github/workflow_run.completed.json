@@ -1,0 +1,23 @@
+{
+  "action": "completed",
+  "repository": {
+    "full_name": "TehPeGaSuS/warden",
+    "private": false
+  },
+  "sender": {
+    "login": "TehPeGaSuS"
+  },
+  "workflow": {
+    "name": "Windows CI"
+  },
+  "workflow_run": {
+    "conclusion": "success",
+    "event": "release",
+    "head_branch": "1.0.2-rc4",
+    "head_sha": "bf569f3c28a1ace4989fe67a2436794dd4de9db0",
+    "html_url": "https://github.com/TehPeGaSuS/warden/actions/runs/49113677042",
+    "name": "Windows CI",
+    "pull_requests": [],
+    "status": "completed"
+  }
+}

@@ -15,7 +15,10 @@ PR_COMMIT_URL    = "https://github.com/%s/pull/%s/commits/%s"
 COMMENT_MAX = 100
 
 # Handled, but in no category: subscribe with the raw name.
-OTHER_EVENTS = ["check_suite"]
+OTHER_EVENTS = ["check_suite", "workflow_run"]
+
+# workflow_run conclusions that count as a failure for `ci-failures`.
+WORKFLOW_FAILURES = ("failure", "timed_out", "startup_failure")
 
 EVENT_CATEGORIES = {
     "ping":     ["ping"],
@@ -56,6 +59,12 @@ EVENT_CATEGORIES = {
     "repo":  ["create", "delete", "release", "fork"],
     "team":  ["membership"],
     "star":  ["watch"],
+    # GitHub Actions: one line per finished workflow run. Not in the
+    # defaults: subscribe with `ci` (every run) or `ci-failures`.
+    "ci":    ["workflow_run/completed"],
+    "ci-failures": [
+        "workflow_run+%s/completed" % c for c in WORKFLOW_FAILURES
+    ],
 }
 
 CHECK_SUITE_CONCLUSION = {
@@ -65,6 +74,9 @@ CHECK_SUITE_CONCLUSION = {
     "cancelled":      ("was cancelled",    fmt.COLOR_NEGATIVE),
     "timed_out":      ("timed out",        fmt.COLOR_NEGATIVE),
     "action_required":("requires action",  fmt.COLOR_NEUTRAL),
+    "startup_failure":("failed to start",  fmt.COLOR_NEGATIVE),
+    "skipped":        ("was skipped",      fmt.COLOR_NEUTRAL),
+    "stale":          ("went stale",       fmt.COLOR_NEUTRAL),
 }
 
 COMMENT_ACTIONS = {
@@ -90,6 +102,8 @@ class GitHub:
     def branch(self, data, headers):
         if "ref" in data:
             return data["ref"].rpartition("/")[2]
+        if data.get("workflow_run", {}).get("head_branch"):
+            return data["workflow_run"]["head_branch"]
         return None
 
     def event(self, data, headers):
@@ -100,6 +114,8 @@ class GitHub:
             category = "%s+%s" % (event, data["review"]["state"])
         elif "check_suite" in data and "conclusion" in data.get("check_suite", {}):
             category = "%s+%s" % (event, data["check_suite"]["conclusion"])
+        elif data.get("workflow_run", {}).get("conclusion"):
+            category = "%s+%s" % (event, data["workflow_run"]["conclusion"])
         event_action = "%s/%s" % (event, action) if action else None
         category_action = "%s/%s" % (category, action) if (category and action) else None
         return [event] + list(filter(None, [event_action, category, category_action]))
@@ -120,6 +136,7 @@ class GitHub:
             "delete":                      lambda: self._delete(full_name, data),
             "release":                     lambda: self._release(full_name, data),
             "check_suite":                 lambda: self._check_suite(full_name, data),
+            "workflow_run":                lambda: self._workflow_run(full_name, data),
             "fork":                        lambda: self._fork(full_name, data),
             "ping":                        lambda: self._ping(data),
             "watch":                       lambda: self._watch(data),
@@ -320,6 +337,24 @@ class GitHub:
             conclusion, ("finished", fmt.COLOR_NEUTRAL))
         conclusion_colored = fmt.color(conclusion_str, conclusion_color)
         return [("[build @%s%s] %s: %s" % (commit, pr, name, conclusion_colored), url)]
+
+    def _workflow_run(self, full_name, data):
+        # Only the finished run: requested/in_progress would double the noise.
+        if data.get("action") != "completed":
+            return []
+        run = data["workflow_run"]
+        commit = fmt.color(self._short(run["head_sha"]), fmt.LIGHTBLUE)
+        where = ""
+        if run.get("pull_requests"):
+            where = " PR%s" % self._color_id("#%s" % run["pull_requests"][0]["number"])
+        elif run.get("head_branch"):
+            where = " %s" % self._color_branch(run["head_branch"])
+        name = self._bold(run.get("name") or data.get("workflow", {}).get("name", "workflow"))
+        conclusion_str, conclusion_color = CHECK_SUITE_CONCLUSION.get(
+            run.get("conclusion") or "neutral", ("finished", fmt.COLOR_NEUTRAL))
+        return [("[CI @%s%s] %s %s" % (commit, where, name,
+                                       fmt.color(conclusion_str, conclusion_color)),
+                 run.get("html_url"))]
 
     def _fork(self, full_name, data):
         forker = self._bold(data["sender"]["login"])

@@ -59,3 +59,53 @@ class TestGitHub(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestGitHubWorkflowRun(unittest.TestCase):
+    def load(self, **run):
+        data = json.loads((PAYLOADS / "github" / "workflow_run.completed.json").read_text())
+        data["workflow_run"].update(run)
+        return data
+
+    def lines(self, data):
+        handler = GitHub()
+        headers = {"X-GitHub-Event": "workflow_run"}
+        out = handler.webhook("TehPeGaSuS/warden", "workflow_run", data, headers)
+        return [(fmt.strip_formatting(t), u) for t, u in out]
+
+    def matches(self, data, category):
+        h = GitHub()
+        events = set(h.event(data, {"X-GitHub-Event": "workflow_run"}))
+        return bool(events & set(h.event_categories(category)))
+
+    def test_completed_line(self):
+        self.assertEqual(self.lines(self.load()), [(
+            "[CI @bf569f3 1.0.2-rc4] Windows CI passed",
+            "https://github.com/TehPeGaSuS/warden/actions/runs/49113677042")])
+
+    def test_pr_run(self):
+        (text, _), = self.lines(self.load(pull_requests=[{"number": 7}]))
+        self.assertEqual(text, "[CI @bf569f3 PR#7] Windows CI passed")
+
+    def test_failure_wording(self):
+        (text, _), = self.lines(self.load(conclusion="failure"))
+        self.assertTrue(text.endswith("Windows CI failed"))
+
+    def test_not_completed_is_silent(self):
+        data = self.load(conclusion=None, status="in_progress")
+        data["action"] = "in_progress"
+        self.assertEqual(self.lines(data), [])
+        self.assertFalse(self.matches(data, "ci"))
+
+    def test_branch_filter_uses_head_branch(self):
+        self.assertEqual(GitHub().branch(self.load(), {}), "1.0.2-rc4")
+
+    def test_categories(self):
+        ok, bad = self.load(), self.load(conclusion="timed_out")
+        self.assertTrue(self.matches(ok, "ci"))
+        self.assertTrue(self.matches(bad, "ci"))
+        self.assertFalse(self.matches(ok, "ci-failures"))
+        self.assertTrue(self.matches(bad, "ci-failures"))
+        self.assertFalse(self.matches(self.load(conclusion="cancelled"), "ci-failures"))
+        for default in ("ping", "code", "pr", "issue", "repo"):
+            self.assertFalse(self.matches(bad, default))
