@@ -8,6 +8,7 @@ from unittest import mock
 
 from src import network as netmod
 from src.config import NetworkConfig
+from src.database import Database
 from src.network import FloodBucket, Network, _split_by_bytes
 
 
@@ -17,6 +18,7 @@ def make_network(**overrides):
     cfg.update(overrides)
     bot = mock.Mock()
     bot.dispatch_command = mock.AsyncMock()
+    bot.db = Database(":memory:")
     return Network(NetworkConfig(cfg), bot)
 
 
@@ -164,6 +166,32 @@ class TestRegistration(unittest.IsolatedAsyncioTestCase):
         for line in ("PING", "FOO", ":server", ":nick!u@h QUIT",
                      ":nick!u@h KICK #a", ":s 353 gitbot = #a :"):
             await net._handle_line(line)
+
+
+class TestSavedChannels(unittest.IsolatedAsyncioTestCase):
+    async def test_joined_channels_rejoin_on_connect(self):
+        net = make_network()
+        net.remember_channel("#gitlog")
+        net.remember_channel("#GitLog")          # same channel, kept once
+        net.remember_channel("#A")               # already in the config
+        await net._handle_line(":irc.example 001 gitbot :Welcome")
+        self.assertEqual(sent(net), ["JOIN #a", "JOIN #b", "JOIN #gitlog"])
+
+    async def test_part_forgets(self):
+        net = make_network()
+        net.remember_channel("#gitlog")
+        net.forget_channel("#GITLOG")
+        self.assertEqual(net.saved_channels(), [])
+        self.assertEqual(net.autojoin_channels(), ["#a", "#b"])
+
+    def test_per_network_and_purged(self):
+        net = make_network()
+        other = Network(NetworkConfig({"name": "other", "host": "h", "nick": "n"}),
+                        net.bot)
+        net.remember_channel("#gitlog")
+        self.assertEqual(other.saved_channels(), [])
+        net.bot.db.purge_network("test")
+        self.assertEqual(net.saved_channels(), [])
 
 
 class TestSasl(unittest.IsolatedAsyncioTestCase):

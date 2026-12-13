@@ -515,13 +515,45 @@ class Network:
             log.error("[%s] Server does not support SASL", self.name)
             self._raw("CAP END")
 
+    # Channels joined with the admin `join` command are kept in the database
+    # (bot setting "joined:<network>") and joined again on every connect,
+    # after the config's `channels`. `part` removes them again.
+    def _joined_key(self):
+        return "joined:%s" % self.name
+
+    def saved_channels(self) -> list:
+        return list(self.bot.db.get_bot(self._joined_key(), []))
+
+    def remember_channel(self, channel: str):
+        saved = self.saved_channels()
+        if channel.lower() not in (c.lower() for c in saved):
+            saved.append(channel)
+            self.bot.db.set_bot(self._joined_key(), saved)
+
+    def forget_channel(self, channel: str):
+        saved = self.saved_channels()
+        kept = [c for c in saved if c.lower() != channel.lower()]
+        if kept != saved:
+            if kept:
+                self.bot.db.set_bot(self._joined_key(), kept)
+            else:
+                self.bot.db.del_bot(self._joined_key())
+
+    def autojoin_channels(self) -> list:
+        channels, seen = [], set()
+        for channel in list(self.config.channels) + self.saved_channels():
+            if channel.lower() not in seen:
+                seen.add(channel.lower())
+                channels.append(channel)
+        return channels
+
     def _on_registered(self):
         # Before the JOINs, so +r/+O channels or modes like +B already
         # apply when we join.
         for line in self.config.on_connect:
             self._raw(line.replace("$nick", self.config.nick)
                       .replace("$me", self.nick))
-        for channel in self.config.channels:
+        for channel in self.autojoin_channels():
             self._raw(f"JOIN {channel}")
         if self.nick != self.config.nick:
             # After the JOINs: the nick's holder is often our own old

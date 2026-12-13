@@ -46,12 +46,14 @@ async def handle_command(ctx):
             ctx.error("Usage: join <#channel>")
             return
         ctx.network._raw("JOIN %s" % args[0])
+        ctx.network.remember_channel(args[0])
         ctx.reply("Joining %s." % args[0])
 
     elif cmd == "part":
         channel = args[0] if args else ctx.target
         reason  = " ".join(args[1:]) if len(args) > 1 else "Parting"
         ctx.network._raw("PART %s :%s" % (channel, reason))
+        ctx.network.forget_channel(channel)
 
     elif cmd == "say":
         if len(args) < 2:

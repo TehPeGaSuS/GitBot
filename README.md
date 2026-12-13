@@ -363,6 +363,11 @@ Example custom format:
 !reload [--purge]
 ```
 
+Channels joined with `!join` are saved per network and joined again every
+time the bot connects, after the config's `channels`. `!part` removes a
+channel from that list; a channel listed in the config is still joined on
+the next connect, so take it out of `channels` to drop it for good.
+
 ## Authenticating as admin (PM only)
 
 If `auth_password` is set in `config.json`, anyone who knows it can gain
