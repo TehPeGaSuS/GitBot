@@ -544,8 +544,8 @@ Available variables:
 | `!webhook list` | List hooks registered in this channel |
 | `!webhook add github\|gitea\|gitlab owner/repo` | Register a new hook |
 | `!webhook remove github\|gitea\|gitlab owner/repo` | Remove a hook |
-| `!webhook events github\|gitea\|gitlab hook [cats…]` | Show or set event category filter |
-| `!webhook branches github\|gitea\|gitlab hook [br…]` | Show or set branch filter (empty = all) |
+| `!webhook events github\|gitea\|gitlab hook [add\|remove] [cats…]` | Show, change or set event category filter (no add/remove = replace) |
+| `!webhook branches github\|gitea\|gitlab hook [add\|remove] [br…]` | Show, change or set branch filter (empty = all) |
 | `!webhook show github\|gitea\|gitlab hook` | Show full config for a hook |
 | `!webhook settings` | Show display settings |
 | `!webhook settings git-prevent-highlight true` | Prevent bot from pinging nicks |

@@ -155,6 +155,47 @@ class TestCommandValidation(unittest.IsolatedAsyncioTestCase):
         ctx.error.assert_not_called()
         ctx.bot.db.set_channel.assert_called_once()
 
+    def saved_events(self, ctx):
+        return ctx.bot.db.set_channel.call_args[0][3]["github:o/r"]["events"]
+
+    async def test_events_add_and_remove(self):
+        ctx = await self.run_command(["events", "github", "o/r", "add", "ci", "code"])
+        ctx.error.assert_not_called()
+        self.assertEqual(self.saved_events(ctx), ["code", "ci"])
+
+    async def test_events_keyword_before_platform(self):
+        ctx = await self.run_command(["events", "add", "github", "o/r", "ci"])
+        ctx.error.assert_not_called()
+        self.assertEqual(self.saved_events(ctx), ["code", "ci"])
+
+    async def test_events_add_checks_names(self):
+        ctx = await self.run_command(["events", "github", "o/r", "+", "cii"])
+        self.assertIn("Unknown event category cii", ctx.error.call_args[0][0])
+        ctx.bot.db.set_channel.assert_not_called()
+
+    async def test_events_cannot_remove_all(self):
+        ctx = await self.run_command(["events", "github", "o/r", "remove", "code"])
+        self.assertIn("no events", ctx.error.call_args[0][0])
+        ctx.bot.db.set_channel.assert_not_called()
+
+    async def test_branches_add_remove(self):
+        ctx = await self.run_command(["branches", "github", "o/r", "add", "main", "dev"])
+        hook = ctx.bot.db.set_channel.call_args[0][3]["github:o/r"]
+        self.assertEqual(hook["branches"], ["main", "dev"])
+
+    async def test_per_subcommand_usage(self):
+        ctx = await self.run_command(["events"])
+        self.assertEqual(ctx.error.call_args[0][0],
+                         "Usage: !webhook events <github|gitea|gitlab> "
+                         "<owner/repo|owner|org> [add|remove] [category ...]")
+        ctx = await self.run_command(["events", "github", "o/r", "add"])
+        self.assertIn("Usage: !webhook events", ctx.error.call_args[0][0])
+        ctx = await self.run_command(["settings", "git-shlink"])
+        self.assertEqual(ctx.error.call_args[0][0],
+                         "Usage: !webhook settings [<setting> <true|false>]")
+        ctx = await self.run_command([])
+        self.assertIn("shows its syntax", ctx.reply.call_args[0][0])
+
     async def test_settings_need_true_or_false(self):
         ctx = await self.run_command(["settings", "git-shlink", "ture"])
         self.assertIn("Use true or false", ctx.error.call_args[0][0])

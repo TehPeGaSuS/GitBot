@@ -346,14 +346,55 @@ def _unknown_events(platform: str, names: list) -> list:
 def _hook_key(platform: str, name: str) -> str:
     return "%s:%s" % (platform.lower(), name)
 
-def _parse_platform_and_name(rest: list, ctx):
+_HOOK = "<github|gitea|gitlab> <owner/repo|owner|org>"
+USAGE = {
+    "list":     "",
+    "add":      _HOOK,
+    "remove":   _HOOK,
+    "show":     _HOOK,
+    "events":   _HOOK + " [add|remove] [category ...]",
+    "branches": _HOOK + " [add|remove] [branch ...]",
+    "settings": "[<setting> <true|false>]",
+}
+EDIT_WORDS = {"add": "add", "+": "add",
+              "remove": "remove", "del": "remove", "-": "remove"}
+
+
+def usage(ctx, sub: str) -> str:
+    chan = " #channel" if ctx.is_pm else ""
+    return ("Usage: !webhook %s%s %s" % (sub, chan, USAGE[sub])).rstrip()
+
+
+def _edit_list(current: list, extra: list):
+    """Apply `[add|remove] item ...` to *current*.
+
+    Returns (mode, items, new_list): mode is "add", "remove" or "set" (no
+    keyword: the items replace the list)."""
+    mode = "set"
+    if extra and extra[0].lower() in EDIT_WORDS:
+        mode, extra = EDIT_WORDS[extra[0].lower()], extra[1:]
+    if mode == "add":
+        new = list(current) + [i for i in extra
+                               if i.lower() not in {c.lower() for c in current}]
+    elif mode == "remove":
+        drop = {i.lower() for i in extra}
+        new = [c for c in current if c.lower() not in drop]
+    else:
+        new = list(extra)
+    return mode, extra, new
+
+
+def _parse_platform_and_name(rest: list, ctx, sub: str):
     """Pop and validate <platform> <name> from *rest*.
     Returns (key, platform, name, remaining) or (None, ...) after sending an error.
     """
+    # `events add github o/r ci` reads naturally too: move the keyword
+    # after the hook name.
+    if (sub in ("events", "branches") and len(rest) > 2
+            and rest[0].lower() in EDIT_WORDS):
+        rest = rest[1:3] + [rest[0]] + rest[3:]
     if len(rest) < 2:
-        ctx.error(
-            "Usage: !webhook <subcommand> <github|gitea|gitlab> <owner/repo|owner|org>"
-        )
+        ctx.error(usage(ctx, sub))
         return None, None, None, rest
     platform = rest[0].lower()
     if platform not in VALID_PLATFORMS:
@@ -377,16 +418,9 @@ async def handle_command(ctx):
         return
 
     if not ctx.args:
-        if ctx.is_pm:
-            ctx.reply(
-                "Usage: !webhook <list|add|remove|events|branches|show|settings> "
-                "#channel [github|gitea|gitlab] [args]"
-            )
-        else:
-            ctx.reply(
-                "Usage: !webhook list|add|remove|events|branches|show|settings "
-                "[github|gitea|gitlab] [args]"
-            )
+        chan = " #channel" if ctx.is_pm else ""
+        ctx.reply("Usage: !webhook <%s>%s ... (!webhook <subcommand> shows "
+                  "its syntax)" % ("|".join(USAGE), chan))
         return
 
     sub = ctx.args[0].lower()
@@ -421,7 +455,7 @@ async def handle_command(ctx):
             ctx.reply("Registered webhooks: %s" % ", ".join(sorted(all_hooks.keys())))
 
     elif sub == "add":
-        key, platform, name, _ = _parse_platform_and_name(rest, ctx)
+        key, platform, name, _ = _parse_platform_and_name(rest, ctx, "add")
         if key is None:
             return
         existing = _find_existing(key)
@@ -437,7 +471,7 @@ async def handle_command(ctx):
                   % (key, ", ".join(DEFAULT_EVENT_CATEGORIES)))
 
     elif sub == "remove":
-        key, platform, name, _ = _parse_platform_and_name(rest, ctx)
+        key, platform, name, _ = _parse_platform_and_name(rest, ctx, "remove")
         if key is None:
             return
         existing = _find_existing(key)
@@ -449,7 +483,7 @@ async def handle_command(ctx):
         ctx.reply("Removed webhook for %s." % existing)
 
     elif sub == "events":
-        key, platform, name, extra = _parse_platform_and_name(rest, ctx)
+        key, platform, name, extra = _parse_platform_and_name(rest, ctx, "events")
         if key is None:
             return
         existing = _find_existing(key)
@@ -460,8 +494,13 @@ async def handle_command(ctx):
             ctx.reply("Events for %s: %s"
                       % (existing, ", ".join(all_hooks[existing]["events"])))
         else:
-            new_events = [e.lower() for e in extra]
-            unknown = _unknown_events(platform, new_events)
+            current = all_hooks[existing]["events"]
+            mode, items, new_events = _edit_list(
+                current, [e.lower() for e in extra])
+            if not items:
+                ctx.error(usage(ctx, "events"))
+                return
+            unknown = _unknown_events(platform, items) if mode != "remove" else []
             if unknown:
                 categories, _raw = _event_names(platform)
                 ctx.error("Unknown event category %s for %s. Categories: %s "
@@ -469,12 +508,16 @@ async def handle_command(ctx):
                           % (", ".join(unknown), platform,
                              " ".join(sorted(categories))))
                 return
+            if not new_events:
+                ctx.error("That would leave %s with no events; use !webhook "
+                          "remove to drop the hook." % existing)
+                return
             all_hooks[existing]["events"] = new_events
             _save()
             ctx.reply("Updated events for %s: %s" % (existing, ", ".join(new_events)))
 
     elif sub == "branches":
-        key, platform, name, extra = _parse_platform_and_name(rest, ctx)
+        key, platform, name, extra = _parse_platform_and_name(rest, ctx, "branches")
         if key is None:
             return
         existing = _find_existing(key)
@@ -486,13 +529,19 @@ async def handle_command(ctx):
             ctx.reply("Branch filter for %s: %s"
                       % (existing, ", ".join(branches) if branches else "(all branches)"))
         else:
-            all_hooks[existing]["branches"] = extra
+            mode, items, branches = _edit_list(
+                all_hooks[existing].get("branches", []), extra)
+            if not items:
+                ctx.error(usage(ctx, "branches"))
+                return
+            all_hooks[existing]["branches"] = branches
             _save()
-            ctx.reply("Branch filter for %s set to: %s"
-                      % (existing, ", ".join(extra)))
+            ctx.reply("Branch filter for %s: %s"
+                      % (existing, ", ".join(branches) if branches
+                         else "(all branches)"))
 
     elif sub == "show":
-        key, platform, name, _ = _parse_platform_and_name(rest, ctx)
+        key, platform, name, _ = _parse_platform_and_name(rest, ctx, "show")
         if key is None:
             return
         existing = _find_existing(key)
@@ -522,7 +571,7 @@ async def handle_command(ctx):
                       " | ".join("%s=%s" % (k, v) for k, v in opts.items()))
         else:
             if len(rest) < 2:
-                ctx.error("Usage: !webhook settings <key> <true|false>")
+                ctx.error(usage(ctx, "settings"))
                 return
             key, word = rest[0].lower(), rest[1].lower()
             if key not in SETTINGS:

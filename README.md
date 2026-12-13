@@ -220,14 +220,18 @@ All webhook commands require admin.
 !webhook remove <github|gitea|gitlab> <hook>
     Remove a hook.
 
-!webhook events <github|gitea|gitlab> <hook> [category ...]
-    Show or replace the event category filter.
-    If no categories given, shows the current list. Unknown names are
+!webhook events <github|gitea|gitlab> <hook> [add|remove] [category ...]
+    Show or change the event category filter.
+    No categories: shows the current list. "add ci" / "remove star" change
+    the list; categories without add/remove REPLACE it. Unknown names are
     refused, and the error lists the categories that platform has.
+    Example: !webhook events github acme/widget add ci
 
-!webhook branches <github|gitea|gitlab> <hook> [branch ...]
-    Show or replace the branch filter.
-    If no branches given, shows the current filter (empty = all branches).
+!webhook branches <github|gitea|gitlab> <hook> [add|remove] [branch ...]
+    Show or change the branch filter, the same way.
+    No branches: shows the current filter (empty = all branches).
+
+Each subcommand given too few arguments replies with its own usage line.
 
 !webhook show <github|gitea|gitlab> <hook>
     Show the full configuration for a hook.
