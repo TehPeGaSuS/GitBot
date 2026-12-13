@@ -183,11 +183,19 @@ class TestCommandValidation(unittest.IsolatedAsyncioTestCase):
         hook = ctx.bot.db.set_channel.call_args[0][3]["github:o/r"]
         self.assertEqual(hook["branches"], ["main", "dev"])
 
+    async def test_reset(self):
+        ctx = await self.run_command(["events", "github", "o/r", "reset"])
+        self.assertEqual(self.saved_events(ctx), webhooks.DEFAULT_EVENT_CATEGORIES)
+        self.assertIsNot(self.saved_events(ctx), webhooks.DEFAULT_EVENT_CATEGORIES)
+        ctx = await self.run_command(["branches", "github", "o/r", "Default"])
+        hook = ctx.bot.db.set_channel.call_args[0][3]["github:o/r"]
+        self.assertEqual(hook["branches"], [])
+
     async def test_per_subcommand_usage(self):
         ctx = await self.run_command(["events"])
         self.assertEqual(ctx.error.call_args[0][0],
                          "Usage: !webhook events <github|gitea|gitlab> "
-                         "<owner/repo|owner|org> [add|remove] [category ...]")
+                         "<owner/repo|owner|org> [add|remove] [category ...] | reset")
         ctx = await self.run_command(["events", "github", "o/r", "add"])
         self.assertIn("Usage: !webhook events", ctx.error.call_args[0][0])
         ctx = await self.run_command(["settings", "git-shlink"])

@@ -352,10 +352,11 @@ USAGE = {
     "add":      _HOOK,
     "remove":   _HOOK,
     "show":     _HOOK,
-    "events":   _HOOK + " [add|remove] [category ...]",
-    "branches": _HOOK + " [add|remove] [branch ...]",
+    "events":   _HOOK + " [add|remove] [category ...] | reset",
+    "branches": _HOOK + " [add|remove] [branch ...] | reset",
     "settings": "[<setting> <true|false>]",
 }
+RESET_WORDS = ("reset", "default", "defaults")
 EDIT_WORDS = {"add": "add", "+": "add",
               "remove": "remove", "del": "remove", "-": "remove"}
 
@@ -493,6 +494,11 @@ async def handle_command(ctx):
         if not extra:
             ctx.reply("Events for %s: %s"
                       % (existing, ", ".join(all_hooks[existing]["events"])))
+        elif len(extra) == 1 and extra[0].lower() in RESET_WORDS:
+            all_hooks[existing]["events"] = DEFAULT_EVENT_CATEGORIES.copy()
+            _save()
+            ctx.reply("Events for %s reset to the defaults: %s"
+                      % (existing, ", ".join(DEFAULT_EVENT_CATEGORIES)))
         else:
             current = all_hooks[existing]["events"]
             mode, items, new_events = _edit_list(
@@ -528,6 +534,10 @@ async def handle_command(ctx):
             branches = all_hooks[existing].get("branches", [])
             ctx.reply("Branch filter for %s: %s"
                       % (existing, ", ".join(branches) if branches else "(all branches)"))
+        elif len(extra) == 1 and extra[0].lower() in RESET_WORDS:
+            all_hooks[existing]["branches"] = []
+            _save()
+            ctx.reply("Branch filter for %s cleared: (all branches)" % existing)
         else:
             mode, items, branches = _edit_list(
                 all_hooks[existing].get("branches", []), extra)

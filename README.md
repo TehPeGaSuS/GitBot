@@ -225,10 +225,12 @@ All webhook commands require admin.
     No categories: shows the current list. "add ci" / "remove star" change
     the list; categories without add/remove REPLACE it. Unknown names are
     refused, and the error lists the categories that platform has.
+    "reset" (or "default") puts back the defaults: ping code pr issue repo.
     Example: !webhook events github acme/widget add ci
 
 !webhook branches <github|gitea|gitlab> <hook> [add|remove] [branch ...]
-    Show or change the branch filter, the same way.
+    Show or change the branch filter, the same way; "reset" clears it
+    (all branches).
     No branches: shows the current filter (empty = all branches).
 
 Each subcommand given too few arguments replies with its own usage line.
