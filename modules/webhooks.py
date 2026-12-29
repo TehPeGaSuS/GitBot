@@ -420,8 +420,8 @@ async def handle_command(ctx):
 
     if not ctx.args:
         chan = " #channel" if ctx.is_pm else ""
-        ctx.reply("Usage: !webhook <%s>%s ... (!webhook <subcommand> shows "
-                  "its syntax)" % ("|".join(USAGE), chan))
+        ctx.reply("Usage: !webhook <%s>%s ... (help webhook <subcommand> "
+                  "shows its syntax)" % ("|".join(USAGE), chan))
         return
 
     sub = ctx.args[0].lower()
@@ -429,7 +429,8 @@ async def handle_command(ctx):
 
     # In a PM the #channel must come right after the subcommand.
     if ctx.is_pm:
-        channel, rest = ctx.pm_channel(rest)
+        channel, rest = ctx.pm_channel(
+            rest, usage(ctx, sub) if sub in USAGE else None)
         if channel is None:
             return
         ctx._pm_channel = channel

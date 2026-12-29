@@ -295,7 +295,43 @@ class RSSPoller:
 
 # Subcommands that need a target #channel when used via PM.
 # "list", "info", "interval", "add", "remove" are global (no channel context needed).
-_CHANNEL_SUBCOMMANDS = {"announce", "read", "format"}
+_CHANNEL_SUBCOMMANDS = {"announce", "read", "format", "hideprefix"}
+_CHAN_PREFIXES = ("#", "&", "+", "!")
+
+# Arguments after "!rss <sub>"; "#channel" marks where it goes in a PM.
+USAGE = {
+    "list":       "",
+    "feeds":      "[global|#channel]",
+    "add":        "<name> <url>",
+    "remove":     "<name>",
+    "announce":   "#channel <add|remove> <name|url> [...] | #channel <list|clear>",
+    "read":       "#channel [<name|url>] [<n>]",
+    "info":       "<name|url>",
+    "format":     "#channel [<template>|reset]",
+    "interval":   "[<seconds>|reset]",
+    "hideprefix": "#channel [on|off|reset]",
+}
+RESET_WORDS = ("reset", "default", "defaults")
+ANNOUNCE_WORDS = ("add", "remove", "list", "clear")
+
+
+def usage(ctx, sub: str) -> str:
+    args = USAGE[sub]
+    if not ctx.is_pm:
+        args = args.replace("#channel ", "").replace("#channel", "")
+    return ("Usage: !rss %s %s" % (sub, args)).rstrip()
+
+
+def _pop_channel(sub: str, rest: list):
+    """Find the #channel of a PM command: right after the subcommand or,
+    for announce, after its add/remove/list/clear word too."""
+    spots = (0, 1) if sub == "announce" else (0,)
+    for i in spots:
+        if i < len(rest) and rest[i].startswith(_CHAN_PREFIXES):
+            if i == 1 and rest[0].lower() not in ANNOUNCE_WORDS:
+                break
+            return rest[i], rest[:i] + rest[i + 1:]
+    return None, rest
 
 async def handle_command(ctx):
     """Handle !rss commands.
@@ -312,13 +348,8 @@ async def handle_command(ctx):
                    rss interval 120
     """
     if not ctx.args:
-        if ctx.is_pm:
-            ctx.reply(
-                "Usage: !rss <subcommand> [#channel] [args]  "
-                "— subcommands: add remove list feeds announce read info format interval"
-            )
-        else:
-            ctx.reply("Usage: !rss add|remove|list|feeds|announce|read|info|format|interval")
+        ctx.reply("Usage: !rss <%s> ... or !rss <feedname> [<n>] "
+                  "(help rss <subcommand> shows its syntax)" % "|".join(USAGE))
         return
 
     sub = ctx.args[0].lower()
@@ -326,8 +357,10 @@ async def handle_command(ctx):
 
     # For channel-scoped subcommands in a PM, pop #channel from args first.
     if ctx.is_pm and sub in _CHANNEL_SUBCOMMANDS:
-        channel, rest = ctx.pm_channel(rest)
+        channel, rest = _pop_channel(sub, rest)
         if channel is None:
+            ctx.reply("When messaging me directly, name the channel. %s"
+                      % usage(ctx, sub))
             return
         ctx._pm_channel = channel
 
@@ -402,7 +435,7 @@ async def _cmd_feeds(ctx, rest):
     if rest and rest[0].startswith(("#", "&", "+", "!")):
         channel = rest[0]
     elif ctx.is_pm:
-        channel, _ = ctx.pm_channel(rest)
+        channel, _ = ctx.pm_channel(rest, usage(ctx, "feeds"))
         if channel is None:
             return
     else:
@@ -439,7 +472,7 @@ async def _cmd_add(ctx, rest):
         ctx.error("Admins only.")
         return
     if len(rest) < 2:
-        ctx.error("Usage: !rss add <name> <url>")
+        ctx.error(usage(ctx, "add"))
         return
     name, url = rest[0], rest[1]
     if not url.startswith(("http://", "https://")):
@@ -473,7 +506,7 @@ async def _cmd_remove(ctx, rest):
         ctx.error("Admins only.")
         return
     if not rest:
-        ctx.error("Usage: !rss remove <name>")
+        ctx.error(usage(ctx, "remove"))
         return
     name = rest[0]
     feeds = ctx.bot.db.get_bot("rss-feeds", {})
@@ -487,7 +520,7 @@ async def _cmd_remove(ctx, rest):
 
 async def _cmd_announce(ctx, rest):
     if not rest:
-        ctx.error("Usage: !rss announce add|remove|list [<name|url> ...]")
+        ctx.error(usage(ctx, "announce"))
         return
     sub = rest[0].lower()
     names = rest[1:]
@@ -545,8 +578,14 @@ async def _cmd_announce(ctx, rest):
                                    "rss-announce", announced)
             ctx.reply("Removed: %s" % ", ".join(removed))
 
+    elif sub == "clear":
+        if not announced:
+            ctx.reply("No feeds announced in this channel.")
+            return
+        ctx.bot.db.del_channel(ctx.net_name, ctx.channel, "rss-announce")
+        ctx.reply("Stopped announcing: %s" % ", ".join(announced))
     else:
-        ctx.error("Usage: !rss announce add|remove|list")
+        ctx.error(usage(ctx, "announce"))
 
 
 async def _preseed_seen(ctx, name_or_url, url):
@@ -637,7 +676,7 @@ async def _cmd_read(ctx, rest):
 
 async def _cmd_info(ctx, rest):
     if not rest:
-        ctx.error("Usage: !rss info <name|url>")
+        ctx.error(usage(ctx, "info"))
         return
     name_or_url = rest[0]
     url = _resolve_url_static(ctx.bot, name_or_url)
@@ -668,9 +707,13 @@ async def _cmd_format(ctx, rest):
         if not ctx.is_admin:
             ctx.error("Admins only.")
             return
+        if len(rest) == 1 and rest[0].lower() in RESET_WORDS:
+            ctx.bot.db.del_channel(ctx.net_name, ctx.channel, "rss-format")
+            ctx.reply("Format reset to the default: %s" % DEFAULT_FORMAT)
+            return
         tmpl = " ".join(rest)
         ctx.bot.db.set_channel(ctx.net_name, ctx.channel, "rss-format", tmpl)
-        ctx.reply("Format updated.")
+        ctx.reply("Format updated: %s" % tmpl)
 
 
 async def _cmd_interval(ctx, rest):
@@ -680,6 +723,10 @@ async def _cmd_interval(ctx, rest):
     if not rest:
         interval = ctx.bot.db.get_bot("rss-interval", ctx.bot.config.rss_interval)
         ctx.reply("Current RSS poll interval: %d seconds." % interval)
+    elif rest[0].lower() in RESET_WORDS:
+        ctx.bot.db.del_bot("rss-interval")
+        ctx.reply("RSS poll interval reset to the config value: %d seconds."
+                  % ctx.bot.config.rss_interval)
     else:
         try:
             secs = int(rest[0])
@@ -708,7 +755,15 @@ async def _cmd_hideprefix(ctx, rest):
         if not ctx.is_admin:
             ctx.error("Admins only.")
             return
-        val = rest[0].lower() in ("true", "1", "yes", "on")
+        word = rest[0].lower()
+        if word in RESET_WORDS:
+            ctx.bot.db.del_channel(ctx.net_name, ctx.channel, "rss-hide-prefix")
+            ctx.reply("rss-hide-prefix reset to the default (off).")
+            return
+        if word not in ("true", "1", "yes", "on", "false", "0", "no", "off"):
+            ctx.error(usage(ctx, "hideprefix"))
+            return
+        val = word in ("true", "1", "yes", "on")
         ctx.bot.db.set_channel(ctx.net_name, ctx.channel, "rss-hide-prefix", val)
         ctx.reply("rss-hide-prefix set to %s." % ("on" if val else "off"))
 

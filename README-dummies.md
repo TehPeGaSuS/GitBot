@@ -322,7 +322,14 @@ mean — add `#channel` right after the subcommand:
 /msg mybot webhook add #myproject github owner/repo
 /msg mybot rss announce add #myproject limnoria
 /msg mybot rss format #myproject [$feed_name] $title — $link
+/msg mybot rss format #myproject reset
 ```
+
+Changed a setting and want the original back? `reset` works for
+`rss format`, `rss hideprefix`, `rss interval`, `webhook events` and
+`webhook branches`. `rss announce clear` stops every feed in a channel.
+Not sure of a command's syntax? `/msg mybot help rss announce` (or any
+other rss/webhook subcommand) tells you.
 
 ---
 

@@ -46,3 +46,120 @@ class TestFeedFetching(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DictDB:
+    def __init__(self):
+        self.chan, self.bot = {}, {}
+
+    def get_channel(self, net, channel, key, default=None):
+        return self.chan.get((net, channel, key), default)
+
+    def set_channel(self, net, channel, key, value):
+        self.chan[(net, channel, key)] = value
+
+    def del_channel(self, net, channel, key):
+        self.chan.pop((net, channel, key), None)
+
+    def get_bot(self, key, default=None):
+        return self.bot.get(key, default)
+
+    def set_bot(self, key, value):
+        self.bot[key] = value
+
+    def del_bot(self, key):
+        self.bot.pop(key, None)
+
+
+class FakeCtx(mock.Mock):
+    @property
+    def channel(self):
+        return (self._pm_channel if self.is_pm and self._pm_channel
+                else "#here")
+
+
+class TestRssCommand(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.db = DictDB()
+        self.db.bot["rss-feeds"] = {"weechat": "https://weechat.org/feed"}
+
+    async def run_cmd(self, args, pm=True):
+        from modules import rss
+        ctx = FakeCtx()
+        ctx.is_admin, ctx.is_pm, ctx.args = True, pm, args
+        ctx.net_name = "net"
+        ctx._pm_channel = None
+        ctx.bot.db = self.db
+        ctx.bot.config.rss_interval = 300
+        with mock.patch.object(rss, "_preseed_seen", mock.AsyncMock()):
+            await rss.handle_command(ctx)
+        return ctx
+
+    def said(self, ctx):
+        return " ".join(c[0][0] for c in
+                        ctx.reply.call_args_list + ctx.error.call_args_list)
+
+    async def test_pm_channel_after_announce_word(self):
+        for args in (["announce", "add", "#gitlog", "weechat"],
+                     ["announce", "#gitlog", "add", "weechat"]):
+            self.db.chan.clear()
+            ctx = await self.run_cmd(args)
+            self.assertEqual(ctx._pm_channel, "#gitlog")
+            self.assertIn("Now announcing: weechat", self.said(ctx))
+
+    async def test_pm_missing_channel_gives_rss_usage(self):
+        ctx = await self.run_cmd(["format"])
+        text = self.said(ctx)
+        self.assertIn("!rss format #channel", text)
+        self.assertNotIn("webhook", text)
+
+    async def test_format_set_and_reset(self):
+        await self.run_cmd(["format", "#gitlog", "$title", "$link"])
+        self.assertEqual(self.db.chan[("net", "#gitlog", "rss-format")], "$title $link")
+        ctx = await self.run_cmd(["format", "#gitlog", "reset"])
+        self.assertNotIn(("net", "#gitlog", "rss-format"), self.db.chan)
+        self.assertIn("reset to the default", self.said(ctx))
+
+    async def test_hideprefix_pm_uses_channel_and_resets(self):
+        await self.run_cmd(["hideprefix", "#gitlog", "on"])
+        self.assertTrue(self.db.chan[("net", "#gitlog", "rss-hide-prefix")])
+        await self.run_cmd(["hideprefix", "#gitlog", "default"])
+        self.assertNotIn(("net", "#gitlog", "rss-hide-prefix"), self.db.chan)
+        ctx = await self.run_cmd(["hideprefix", "#gitlog", "maybe"])
+        self.assertIn("Usage: !rss hideprefix", self.said(ctx))
+
+    async def test_interval_reset(self):
+        await self.run_cmd(["interval", "120"])
+        self.assertEqual(self.db.bot["rss-interval"], 120)
+        ctx = await self.run_cmd(["interval", "reset"])
+        self.assertNotIn("rss-interval", self.db.bot)
+        self.assertIn("300 seconds", self.said(ctx))
+
+    async def test_announce_clear(self):
+        self.db.chan[("net", "#here", "rss-announce")] = ["weechat"]
+        ctx = await self.run_cmd(["announce", "clear"], pm=False)
+        self.assertNotIn(("net", "#here", "rss-announce"), self.db.chan)
+        self.assertIn("Stopped announcing: weechat", self.said(ctx))
+
+    async def test_channel_usage_has_no_channel_placeholder(self):
+        ctx = await self.run_cmd(["announce"], pm=False)
+        self.assertIn("Usage: !rss announce <add|remove>", self.said(ctx))
+
+
+class TestHelpSubcommands(unittest.IsolatedAsyncioTestCase):
+    async def help(self, *args):
+        from modules import help as help_mod
+        ctx = mock.Mock()
+        ctx.is_pm, ctx.args = True, list(args)
+        await help_mod.handle_command(ctx)
+        return " ".join(c[0][0] for c in
+                        ctx.reply.call_args_list + ctx.error.call_args_list)
+
+    async def test_rss_subcommand(self):
+        self.assertIn("!rss announce #channel", await self.help("rss", "announce"))
+
+    async def test_webhook_alias_subcommand(self):
+        self.assertIn("!webhook events #channel", await self.help("wh", "events"))
+
+    async def test_unknown_subcommand(self):
+        self.assertIn("Use one of:", await self.help("rss", "nope"))

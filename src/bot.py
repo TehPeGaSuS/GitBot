@@ -262,7 +262,8 @@ class CommandContext:
             return self._pm_channel
         return self.target
 
-    def pm_channel(self, args: list) -> typing.Tuple[typing.Optional[str], list]:
+    def pm_channel(self, args: list, usage: typing.Optional[str] = None
+                   ) -> typing.Tuple[typing.Optional[str], list]:
         """Pop and validate the leading #channel argument from a PM command.
 
         Returns (channel, remaining_args) on success, or (None, args) after
@@ -280,10 +281,11 @@ class CommandContext:
             return self.target, args
 
         if not args or not args[0].startswith(("#", "&", "+", "!")):
-            self.reply(
-                "When messaging me directly, include the target channel as the "
-                "first argument.  Example:  webhook add #mychannel owner/repo"
-            )
+            if usage:
+                self.reply("When messaging me directly, name the channel. %s" % usage)
+            else:
+                self.reply("When messaging me directly, include the target "
+                           "channel after the subcommand, e.g. #mychannel.")
             return None, args
 
         channel = args[0]

@@ -296,6 +296,9 @@ applies to the run's branch.
 !rss announce list
     List feeds being announced in this channel.
 
+!rss announce clear
+    Stop announcing every feed in this channel.  (admin)
+
 !rss feeds [global|#channel]
     List feeds announced in this channel, in another channel, or (with
     "global") every named feed alongside every network/channel announcing it.
@@ -315,16 +318,21 @@ applies to the run's branch.
 !rss info <name|url>
     Show feed metadata (title, entry count, last updated).
 
-!rss format [<template>]
+!rss format [<template>|reset]
     Show or set the announcement format template for this channel.
-    Default: [$feed_name] $title — $link
+    "reset" goes back to the default: [$feed_name] $title — $link
 
-!rss interval [<seconds>]
+!rss interval [<seconds>|reset]
     Show or set the poll interval.  (admin, minimum 30 s)
+    "reset" goes back to rss_interval from config.json.
 
-!rss hideprefix [on|off]
+!rss hideprefix [on|off|reset]
     Show or toggle the "[RSS]" prefix for this channel.  (admin to set)
     Default: off (prefix shown)
+
+"default" or "defaults" work in place of "reset".
+!rss on its own lists the subcommands; "help rss <subcommand>" shows the
+syntax of one.
 ```
 
 ### Format template variables
@@ -353,6 +361,7 @@ Example custom format:
 ```
 !help              -- list available commands
 !help <command>    -- show usage for one command
+!help <rss|webhook> <subcommand>  -- syntax of one subcommand
 ```
 
 ---
@@ -401,13 +410,16 @@ seconds, doubling with every further wrong password (up to an hour).
 All commands work in a private message to the bot. The `!` prefix is
 optional in PMs — there's no channel chatter to disambiguate from, so
 either form works.  
-Channel-scoped commands take `#channel` as their first argument:
+Channel-scoped commands take `#channel` right after the subcommand.
+For `rss announce` it may also follow add/remove/list/clear:
 
 ```
 /msg gitbot webhook list #mychannel
 /msg gitbot webhook add #mychannel github owner/repo
-/msg gitbot webhook settings git-shlink false #mychannel
-/msg gitbot rss announce list #mychannel
+/msg gitbot webhook settings #mychannel git-shlink false
+/msg gitbot rss announce #mychannel list
+/msg gitbot rss announce add #mychannel weechat
+/msg gitbot rss hideprefix #mychannel reset
 /msg gitbot rss format #mychannel [$feed_name] $title → $link
 /msg gitbot reload
 ```
