@@ -23,6 +23,9 @@ class NetworkConfig:
         self.sasl_username: str = data.get("sasl_username", "")
         self.channels: list = data.get("channels", [])
         self.admins: list = data.get("admins", [])   # nick!user@host masks
+        # Services accounts that are admins on this network (needs the
+        # server's account-tag capability, or `auth` with no password).
+        self.admin_accounts: list = data.get("admin_accounts", [])
         self.command_prefix: str = data.get("command_prefix", "!")
         self.bind: str = data.get("bind", "")   # local IP to bind outbound connection to
         # Raw lines sent after registering when we didn't get our nick
@@ -75,6 +78,14 @@ class Config:
         self.log_stdout: bool = data.get("log_stdout", True)
         self.log_rotate_days: int = data.get("log_rotate_days", 0)  # 0 = no rotation
         self.auth_password: str = data.get("auth_password", "")  # global session auth password
+        # nick!user@host masks that are admins on every network (e.g. a
+        # cloak). There's no global admin_accounts on purpose: an account
+        # name belongs to one network's services.
+        self.admins: list = data.get("admins", [])
+        if data.get("admin_accounts"):
+            log.warning("Top-level admin_accounts is ignored: services "
+                        "accounts only count per network (put them in each "
+                        "network's admin_accounts)")
 
     def reload(self):
         self.__init__(self.path)

@@ -19,6 +19,7 @@ def make_network(**overrides):
     bot = mock.Mock()
     bot.dispatch_command = mock.AsyncMock()
     bot.db = Database(":memory:")
+    bot.config.admins, bot.config.admin_accounts = [], []
     return Network(NetworkConfig(cfg), bot)
 
 

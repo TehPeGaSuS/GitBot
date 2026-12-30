@@ -296,6 +296,32 @@ alice!alice@192.168.*  matches alice from any 192.168.x.x address
 You can find your own `nick!user@host` by typing `/whois yournick` in your
 IRC client and looking at the "is" line.
 
+**Easier: use your services account.** If you're registered with NickServ,
+add your account name to `"admin_accounts"` instead:
+
+```
+"admin_accounts": ["YourAccount"]
+```
+
+Most modern networks tell the bot which account each message comes from, so
+you're an admin whenever you're identified, from any host. If the bot
+doesn't recognise you, `/msg mybot auth` (no password) makes it check you
+with WHOIS.
+
+**Same admins on every network?** Put `"admins"` at the top level of
+config.json (next to `"auth_password"`), e.g. your cloak `"*!*@your.cloak"`.
+Those count on all networks. Accounts can't go there: an account name only
+means something on its own network, where you registered it.
+
+You can also add and remove admins from IRC, without editing config.json:
+
+```
+!admins list
+!admins add YourAccount
+!admins add global *!*@your.cloak     (global admins only)
+!admins remove YourAccount
+```
+
 ---
 
 ## Step 9 — Using commands
@@ -586,7 +612,9 @@ Available variables:
 | `!networks` | List networks and whether each is connected |
 | `!quit [reason]` | Disconnect and exit |
 | `!reload [--purge]` | Reload config.json from disk (`--purge` also deletes DB rows for removed networks) |
+| `!admins list` / `add` / `remove [global] entry` | Show, add or remove admins (hostmasks or services accounts); `global` = every network |
 | `auth password` (PM only) | Log this session in as admin using the global `auth_password` |
+| `auth` (PM only, no password) | Log in if your services account (checked with WHOIS) is an admin |
 | `deauth` (PM only) | Drop this session's admin login early |
 
 ---

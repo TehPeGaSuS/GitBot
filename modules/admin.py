@@ -12,7 +12,9 @@ Basic bot administration commands.
   !quit [reason]                -- disconnect from all networks and exit
   !reload [--purge]             -- reload config from disk (--purge deletes
                                     DB rows for networks removed from config)
-  auth <password>                -- authenticate this session as admin (PM only)
+  !admins list|add|remove [global] <mask|account>  -- manage admins
+  auth [password]                -- authenticate this session as admin (PM only);
+                                    without a password, by services account (WHOIS)
   deauth                         -- drop your authenticated admin session (PM only)
 
 All commands work via PM too (prefix optional):
@@ -90,6 +92,9 @@ async def handle_command(ctx):
         await asyncio.sleep(1)
         sys.exit(0)
 
+    elif cmd == "admins":
+        _admins(ctx, args)
+
     elif cmd == "reload":
         purge = "--purge" in args
         ctx.reply("Reloading config…")
@@ -119,7 +124,103 @@ USAGE = {
     "quit":     "[reason] -- disconnect from all networks and exit",
     "reload":   "[--purge] -- reload config.json; --purge also deletes DB rows "
                 "for removed networks",
+    "admins":   "list | add|remove [global] <nick!user@host|account> ... -- manage "
+                "admins for this network, or with global for every network",
 }
+
+
+def _admins(ctx, args):
+    from src.network import is_mask
+
+    net = ctx.network
+    sub = args[0].lower() if args else ""
+    if sub == "list":
+        cfg = ctx.bot.config
+        groups = [
+            ("global (config)", list(cfg.admins)),
+            ("global", net.saved_admins("*")),
+            ("%s (config)" % net.name,
+             list(net.config.admins) + list(net.config.admin_accounts)),
+            (net.name, net.saved_admins(net.name)),
+        ]
+        shown = ["%s: %s" % (label, ", ".join(items))
+                 for label, items in groups if items]
+        # Always privately: the list says which accounts and hosts to aim for.
+        net.send_privmsg(ctx.nick,
+            "Admins -- " + (" | ".join(shown) if shown else "none"))
+        return
+    if sub not in ("add", "remove", "del") or len(args) < 2:
+        ctx.error(usage(ctx, "admins"))
+        return
+    rest = args[1:]
+    scope, where = net.name, "on %s" % net.name
+    if rest[0].lower() == "global":
+        if not net.is_global_admin(ctx.hostmask):
+            ctx.error("Only global admins (a hostmask in the top-level "
+                      "admins of config.json, or added with global) can "
+                      "change the global list.")
+            return
+        scope, where, rest = "*", "on every network", rest[1:]
+    if not rest:
+        ctx.error(usage(ctx, "admins"))
+        return
+    if scope == "*" and sub == "add":
+        accounts = [e for e in rest if not is_mask(e)]
+        if accounts:
+            ctx.error("Global admins must be nick!user@host masks; services "
+                      "accounts only count per network (anyone can register "
+                      "the same name elsewhere): %s" % ", ".join(accounts))
+            return
+    bad = [e for e in rest if is_mask(e) and not _valid_mask(e)]
+    if bad:
+        ctx.error("Not a nick!user@host mask: %s" % ", ".join(bad))
+        return
+
+    key = "admins:%s" % scope
+    saved = net.saved_admins(scope)
+    folded = {e.casefold(): e for e in saved}
+    if sub == "add":
+        new = [e for e in dict.fromkeys(rest) if e.casefold() not in folded]
+        if not new:
+            ctx.reply("Already admins %s: %s" % (where, ", ".join(rest)))
+            return
+        ctx.bot.db.set_bot(key, saved + new)
+        ctx.reply("Added admins %s: %s" % (where, ", ".join(new)))
+        return
+
+    gone = [folded[e.casefold()] for e in rest if e.casefold() in folded]
+    missing = [e for e in rest if e.casefold() not in folded]
+    if gone:
+        kept = [e for e in saved if e not in gone]
+        if kept:
+            ctx.bot.db.set_bot(key, kept)
+        else:
+            ctx.bot.db.del_bot(key)
+    msg = []
+    if gone:
+        msg.append("Removed admins %s: %s" % (where, ", ".join(gone)))
+    if missing:
+        cfg_entries = {e.casefold() for e in _config_entries(ctx, scope)}
+        in_cfg = [e for e in missing if e.casefold() in cfg_entries]
+        other = [e for e in missing if e.casefold() not in cfg_entries]
+        if in_cfg:
+            msg.append("In config.json, edit it there: %s" % ", ".join(in_cfg))
+        if other:
+            msg.append("Not saved as admins %s: %s" % (where, ", ".join(other)))
+    ctx.reply(" | ".join(msg))
+
+
+def _config_entries(ctx, scope):
+    if scope == "*":
+        return list(ctx.bot.config.admins)
+    cfg = ctx.network.config
+    return list(cfg.admins) + list(cfg.admin_accounts)
+
+
+def _valid_mask(mask: str) -> bool:
+    nick, sep, userhost = mask.partition("!")
+    user, sep2, host = userhost.partition("@")
+    return bool(sep and sep2 and nick and user and host)
 
 
 def usage(ctx, cmd: str) -> str:
@@ -179,13 +280,14 @@ async def handle_auth(ctx):
     password = ctx.bot.config.auth_password
     cmd = ctx.command.lower()
 
+    if cmd == "auth" and not ctx.args:
+        _auth_by_account(ctx)
+        return
+
     if cmd == "auth":
         if not password:
             ctx.network.send_privmsg(ctx.nick,
                 "No auth password configured for this network.")
-            return
-        if not ctx.args:
-            ctx.network.send_privmsg(ctx.nick, "Usage: auth <password>")
             return
         key = (ctx.network.name, _userhost(ctx.hostmask))
         wait = _locked_for(key)
@@ -214,3 +316,29 @@ async def handle_auth(ctx):
         ctx.network.deauth(ctx.nick)
         ctx.network.send_privmsg(ctx.nick,
             "Session dropped. You are no longer authenticated.")
+
+
+def _auth_by_account(ctx):
+    """auth with no password: WHOIS the caller and log them in if the
+    services account it shows is an admin account (like Limnoria's
+    NickAuth `auth`)."""
+    net, nick, hostmask = ctx.network, ctx.nick, ctx.hostmask
+    if ctx.is_admin:
+        net.send_privmsg(nick, "You are already an admin on %s." % net.name)
+        return
+
+    def done(account):
+        if not account:
+            net.send_privmsg(nick,
+                "You are not identified to services, so there is no account "
+                "to check. Identify first, or use: auth <password>")
+        elif net.is_admin_account(account):
+            net.authed.add(hostmask)
+            net.send_privmsg(nick,
+                "You are now authenticated as admin on %s (account %s)."
+                % (net.name, account))
+        else:
+            net.send_privmsg(nick,
+                "Your account %s is not an admin on %s." % (account, net.name))
+
+    net.whois_account(nick, _userhost(hostmask), done)

@@ -21,7 +21,8 @@ COMMANDS = {
                 "(alias: wh)",
     "rss":      "rss <add|remove|list|feeds|announce|read|info|format|interval|hideprefix> [args] "
                 "-- manage RSS/Atom feed subscriptions",
-    "auth":     "auth <password> -- authenticate this session as admin (PM only)",
+    "auth":     "auth [password] -- authenticate this session as admin (PM only); "
+                "with no password, checks your services account with WHOIS",
     "deauth":   "deauth -- drop your authenticated admin session (PM only)",
 }
 

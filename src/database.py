@@ -130,7 +130,8 @@ class Database:
             )
             # Channels saved by the admin `join` command (see Network).
             self._conn.execute(
-                "DELETE FROM bot_settings WHERE key=?", ("joined:%s" % network,)
+                "DELETE FROM bot_settings WHERE key IN (?, ?)",
+                ("joined:%s" % network, "admins:%s" % network)
             )
             self._conn.commit()
             return cur.rowcount

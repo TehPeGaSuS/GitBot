@@ -33,7 +33,10 @@
       "admins": [
         "mynick!myuser@my.isp.host",
         "*!*@trusted.vhost"
-      ]
+      ],
+      // Services accounts that are admins here (needs account-tag, or
+      // "/msg gitbot auth" with no password to be checked by WHOIS).
+      "admin_accounts": ["myaccount"]
     },
     {
       "name":          "oftc",
@@ -63,6 +66,12 @@
     "allow_unsigned": false,
     "commit_lines_max": 3
   },
+
+  // nick!user@host masks that are admins on every network, on top of each
+  // network's own lists (e.g. your cloak). Services accounts can't go here:
+  // an account name only means something on its own network, so put them in
+  // each network's "admin_accounts".
+  "admins": [],
 
   "auth_password": "",
   "db_path":      "data/gitbot.db",

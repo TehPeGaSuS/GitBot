@@ -126,6 +126,14 @@ class Bot:
                     name,
                 )
 
+        # Networks that stay pick up their new admin lists (the rest of
+        # their settings need a reconnect, so they're left alone).
+        for net_cfg in self.config.networks:
+            net = self.networks.get(net_cfg.name)
+            if net and net_cfg.name not in added:
+                net.config.admins = net_cfg.admins
+                net.config.admin_accounts = net_cfg.admin_accounts
+
         # --- connect new networks ---
         for net_cfg in self.config.networks:
             if net_cfg.name in added:
@@ -155,8 +163,8 @@ class Bot:
     async def dispatch_command(self, network: Network, hostmask: str,
                                nick: str, target: str,
                                command: str, args: list,
-                               is_pm: bool = False):
-        is_admin = self._is_admin(network, hostmask, nick)
+                               is_pm: bool = False, account: str = ""):
+        is_admin = self._is_admin(network, hostmask, nick, account)
 
         ctx = CommandContext(
             bot=self,
@@ -168,6 +176,7 @@ class Bot:
             args=args,
             is_admin=is_admin,
             is_pm=is_pm,
+            account=account,
         )
 
         # Route
@@ -177,7 +186,8 @@ class Bot:
         elif command == "rss":
             from modules.rss import handle_command
             await handle_command(ctx)
-        elif command in ("join", "part", "quit", "say", "raw", "networks", "reload"):
+        elif command in ("join", "part", "quit", "say", "raw", "networks",
+                         "reload", "admins"):
             from modules.admin import handle_command
             await handle_command(ctx)
         elif command in ("auth", "deauth"):
@@ -188,16 +198,18 @@ class Bot:
             await handle_command(ctx)
 
     def _is_admin(self, network: Network, hostmask: str,
-                 nick: str = "") -> bool:
+                 nick: str = "", account: str = "") -> bool:
         # Session auth takes priority. It is tied to the full nick!user@host
         # the admin had when they authenticated (followed across nick
         # changes), so taking an admin's old nick gives nothing.
         if network.is_authed(hostmask):
             return True
-        for pattern in network.config.admins:
+        masks, _accounts = network.admin_entries()
+        for pattern in masks:
             if fnmatch.fnmatchcase(hostmask, pattern):
                 return True
-        return False
+        # Services account from the server's account-tag on this message.
+        return network.is_admin_account(account)
 
     # ---------------------------------------------------------- helper methods
 
@@ -234,8 +246,9 @@ class CommandContext:
 
     def __init__(self, bot: Bot, network: Network, nick: str, hostmask: str,
                  target: str, command: str, args: list, is_admin: bool,
-                 is_pm: bool = False):
+                 is_pm: bool = False, account: str = ""):
         self.bot = bot
+        self.account = account      # services account ('' = none/unknown)
         self.network = network
         self.nick = nick
         self.hostmask = hostmask

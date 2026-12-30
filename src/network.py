@@ -14,6 +14,7 @@ It handles:
 """
 
 import asyncio
+import fnmatch
 import base64
 import logging
 import ssl
@@ -103,6 +104,33 @@ class FloodBucket:
         return -self.tokens * self.delay
 
 
+def is_mask(entry: str) -> bool:
+    """Admin entries with ! or @ are hostmasks, the rest services accounts."""
+    return "!" in entry or "@" in entry
+
+
+_TAG_ESCAPES = {":": ";", "s": " ", "\\": "\\", "r": "\r", "n": "\n"}
+
+
+def _parse_tags(tagstr: str) -> dict:
+    tags = {}
+    for item in tagstr.split(";"):
+        if not item:
+            continue
+        key, _, value = item.partition("=")
+        out, i = [], 0
+        while i < len(value):
+            if value[i] == "\\" and i + 1 < len(value):
+                out.append(_TAG_ESCAPES.get(value[i + 1], value[i + 1]))
+                i += 2
+            else:
+                if value[i] != "\\":
+                    out.append(value[i])
+                i += 1
+        tags[key] = "".join(out)
+    return tags
+
+
 def _nick_of(prefix: str) -> str:
     return prefix.lstrip(":").split("!", 1)[0]
 
@@ -126,6 +154,12 @@ class Network:
         # and on reconnect. Matching the whole hostmask means someone who
         # takes an admin's old nick is not an admin.
         self.authed: typing.Set[str] = set()
+        self.caps: typing.Set[str] = set()      # capabilities the server ACKed
+        self._cap_ls: list = []                 # CAP LS lines collected so far
+        self._tags: dict = {}                   # IRCv3 tags of the current line
+        # nick (lowercase) -> [callback(account), account from 330,
+        #                      user@host expected, user@host from 311]
+        self._whois_pending: dict = {}
 
         self._writer: typing.Optional[asyncio.StreamWriter] = None
         self._connected = False
@@ -179,6 +213,9 @@ class Network:
         self.nick = self.config.nick
         self._nick_tries = 0
         self.authed.clear()       # sessions don't survive reconnects
+        self.caps.clear()
+        self._cap_ls = []
+        self._whois_pending.clear()
         self._own_hostmask = ""   # re-learned from our next JOIN echo
         self.channels.clear()
         self.channel_members.clear()
@@ -190,8 +227,9 @@ class Network:
 
         try:
             # Registration
-            if self.config.sasl_password:
-                self._raw("CAP REQ :sasl")
+            # Always negotiate capabilities: SASL when configured, and
+            # account-tag so admins can be recognised by services account.
+            self._raw("CAP LS 302")
             if self.config.password:
                 self._raw(f"PASS :{self.config.password}")
             self._raw(f"NICK {self.nick}")
@@ -324,6 +362,11 @@ class Network:
 
     async def _handle_line(self, line: str):
         log.debug("[%s] << %s", self.name, line)
+        self._tags = {}
+        if line.startswith("@"):
+            tagstr, _, line = line.partition(" ")
+            self._tags = _parse_tags(tagstr[1:])
+            line = line.lstrip(" ")
         parts = line.split(" ")
         command = parts[1] if len(parts) >= 2 else ""
 
@@ -433,12 +476,38 @@ class Network:
                 self.channel_members.pop(channel.lower(), None)
             return
 
+        # WHOIS replies for `auth` without a password: 330 carries the
+        # services account, 318 ends the reply.
+        if command == "311" and len(parts) >= 6:
+            pending = self._whois_pending.get(parts[3].lower())
+            if pending:
+                pending[3] = "%s@%s" % (parts[4], parts[5])
+            return
+        if command == "330" and len(parts) >= 5:
+            pending = self._whois_pending.get(parts[3].lower())
+            if pending:
+                pending[1] = parts[4]
+            return
+        if command == "318" and len(parts) >= 4:
+            pending = self._whois_pending.pop(parts[3].lower(), None)
+            if pending:
+                callback, account, expected, seen = pending
+                if account and seen != expected:
+                    # Someone else holds the nick now: their account says
+                    # nothing about whoever asked.
+                    log.warning("[%s] WHOIS %s answered for %s, not %s",
+                                self.name, parts[3], seen, expected)
+                    account = None
+                callback(account)
+            return
+
         # QUIT
         if command == "QUIT":
             nick = _nick_of(parts[0])
             for members in self.channel_members.values():
                 members.discard(nick)
             self.deauth(nick)
+            self._whois_pending.pop(nick.lower(), None)
             if nick == self.config.nick and self.nick != self.config.nick:
                 self._raw(f"NICK {self.config.nick}")   # our nick is free
             return
@@ -498,6 +567,8 @@ class Network:
             if old_nick in members:
                 members.discard(old_nick)
                 members.add(new_nick)
+        # A WHOIS for `auth` is about the person, not the nick: drop it.
+        self._whois_pending.pop(old_nick.lower(), None)
         # An authed admin keeps their session under the new nick.
         self.authed = {
             (new_nick + "!" + h.split("!", 1)[1]) if _nick_of(h) == old_nick else h
@@ -505,15 +576,102 @@ class Network:
         if old_nick == self.config.nick and self.nick != self.config.nick:
             self._raw(f"NICK {self.config.nick}")   # our nick is free
 
+    WANTED_CAPS = ("account-tag",)
+
     async def _handle_cap(self, parts):
-        sub = parts[3]
-        if sub == "ACK":
+        sub = parts[3].upper()
+        if sub == "LS":
+            more = len(parts) >= 6 and parts[4] == "*"
+            words = " ".join(parts[5 if more else 4:]).lstrip(":").split()
+            self._cap_ls += [w.split("=", 1)[0] for w in words]
+            if more:
+                return
+            offered, self._cap_ls = set(self._cap_ls), []
+            want = [c for c in self.WANTED_CAPS if c in offered]
+            if self.config.sasl_password:
+                if "sasl" in offered:
+                    want.append("sasl")
+                else:
+                    log.error("[%s] Server does not support SASL", self.name)
+            if want:
+                self._raw("CAP REQ :" + " ".join(want))
+            elif not self._registered:
+                self._raw("CAP END")
+        elif sub == "ACK":
             caps = " ".join(parts[4:]).lstrip(":").split()
+            for cap in caps:
+                if cap.startswith("-"):
+                    self.caps.discard(cap[1:])
+                else:
+                    self.caps.add(cap)
             if "sasl" in caps:
                 self._raw("AUTHENTICATE PLAIN")
+            elif not self._registered:
+                self._raw("CAP END")
         elif sub == "NAK":
-            log.error("[%s] Server does not support SASL", self.name)
-            self._raw("CAP END")
+            log.error("[%s] Server refused capabilities: %s", self.name,
+                      " ".join(parts[4:]).lstrip(":"))
+            if not self._registered:
+                self._raw("CAP END")
+        elif sub == "NEW":
+            new = " ".join(parts[4:]).lstrip(":").split()
+            want = [c for c in self.WANTED_CAPS
+                    if c in (w.split("=", 1)[0] for w in new) and c not in self.caps]
+            if want:
+                self._raw("CAP REQ :" + " ".join(want))
+        elif sub == "DEL":
+            for cap in " ".join(parts[4:]).lstrip(":").split():
+                self.caps.discard(cap)
+
+    @property
+    def account(self) -> str:
+        """Services account of whoever sent the current line ('' if none).
+
+        Only trusted when the server ACKed account-tag: then it strips any
+        such tag a client tries to send itself.
+        """
+        if "account-tag" not in self.caps:
+            return ""
+        return self._tags.get("account", "")
+
+    def whois_account(self, nick: str, userhost: str, callback):
+        """WHOIS nick, then call callback(account or None) once it ends.
+
+        The account only counts if the WHOIS shows userhost, so a reply about
+        someone who took the nick meanwhile is ignored."""
+        self._whois_pending[nick.lower()] = [callback, None, userhost, None]
+        self._raw("WHOIS %s" % nick)
+
+    # Admin lists: the config's global masks and per-network masks and
+    # accounts, plus the ones saved with the `admins` command (bot settings
+    # "admins:*" for every network, masks only, "admins:<network>" for this
+    # one). Saved entries with ! or @ are nick!user@host masks; the rest are
+    # services accounts. Accounts are never global: an account name belongs
+    # to one network's services, and anyone may register it on another.
+    def saved_admins(self, scope: str) -> list:
+        return list(self.bot.db.get_bot("admins:%s" % scope, []))
+
+    def global_admin_masks(self) -> list:
+        return (list(getattr(self.bot.config, "admins", []) or [])
+                + [e for e in self.saved_admins("*") if is_mask(e)])
+
+    def admin_entries(self) -> typing.Tuple[list, list]:
+        saved = self.saved_admins(self.name)
+        masks = (self.global_admin_masks() + list(self.config.admins)
+                 + [e for e in saved if is_mask(e)])
+        accounts = (list(self.config.admin_accounts)
+                    + [e for e in saved if not is_mask(e)])
+        return masks, accounts
+
+    def is_global_admin(self, hostmask: str) -> bool:
+        return any(fnmatch.fnmatchcase(hostmask, p)
+                   for p in self.global_admin_masks())
+
+    def is_admin_account(self, account: str) -> bool:
+        if not account:
+            return False
+        return account.casefold() in {
+            a.casefold() for a in self.admin_entries()[1]}
 
     # Channels joined with the admin `join` command are kept in the database
     # (bot setting "joined:<network>") and joined again on every connect,
@@ -667,6 +825,7 @@ class Network:
         await self.bot.dispatch_command(
             network=self,
             hostmask=hostmask,
+            account=self.account,
             nick=nick,
             target=target,
             command=command,
