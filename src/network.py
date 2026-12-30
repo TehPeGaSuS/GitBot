@@ -524,15 +524,23 @@ class Network:
     def saved_channels(self) -> list:
         return list(self.bot.db.get_bot(self._joined_key(), []))
 
-    def remember_channel(self, channel: str):
+    # An entry is "#channel" or "#channel key"; compare on the name only.
+    @staticmethod
+    def _chan_name(entry: str) -> str:
+        return entry.split(" ", 1)[0].lower()
+
+    def remember_channel(self, channel: str, key: str = ""):
         saved = self.saved_channels()
-        if channel.lower() not in (c.lower() for c in saved):
-            saved.append(channel)
-            self.bot.db.set_bot(self._joined_key(), saved)
+        old = [c for c in saved if self._chan_name(c) == channel.lower()]
+        if old and not key:
+            return          # already saved; keep its spelling and key
+        saved = [c for c in saved if c not in old]
+        saved.append(("%s %s" % (channel, key)).rstrip())
+        self.bot.db.set_bot(self._joined_key(), saved)
 
     def forget_channel(self, channel: str):
         saved = self.saved_channels()
-        kept = [c for c in saved if c.lower() != channel.lower()]
+        kept = [c for c in saved if self._chan_name(c) != channel.lower()]
         if kept != saved:
             if kept:
                 self.bot.db.set_bot(self._joined_key(), kept)
@@ -540,12 +548,19 @@ class Network:
                 self.bot.db.del_bot(self._joined_key())
 
     def autojoin_channels(self) -> list:
-        channels, seen = [], set()
+        # Config order first; a saved "#chan key" replaces a keyless entry
+        # for the same channel, so `!join #chan key` works for config ones.
+        channels: dict = {}
         for channel in list(self.config.channels) + self.saved_channels():
-            if channel.lower() not in seen:
-                seen.add(channel.lower())
-                channels.append(channel)
-        return channels
+            name = self._chan_name(channel)
+            if name not in channels or (" " in channel
+                                        and " " not in channels[name]):
+                channels[name] = channel
+        return list(channels.values())
+
+    @property
+    def is_registered(self) -> bool:
+        return self._registered
 
     def _on_registered(self):
         # Before the JOINs, so +r/+O channels or modes like +B already

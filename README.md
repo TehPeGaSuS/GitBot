@@ -208,10 +208,12 @@ All webhook commands require admin.
 
 ```
 !webhook list
-    List all hooks registered in this channel.
+    List all hooks registered in this channel. In a PM without a
+    #channel, lists every channel's hooks on that network.
 
-!webhook add <github|gitea|gitlab> <owner/repo|owner|org>
-    Register a new webhook hook on a specific platform.
+!webhook add <github|gitea|gitlab> <owner/repo|owner|org> [category ...]
+    Register a new webhook hook on a specific platform, with the default
+    events or the categories given.
     Use "owner/repo" for a specific repo, "owner" for all repos from a user,
     or an org name for all repos in an organisation.
     The same repo name is tracked independently per platform, so
@@ -241,8 +243,9 @@ Each subcommand given too few arguments replies with its own usage line.
 !webhook settings
     Show all display settings for this channel.
 
-!webhook settings <key> <true|false>
-    Toggle a display setting. Keys:
+!webhook settings <key> <true|false|reset>
+!webhook settings reset
+    Toggle a display setting, or put one (or all) back to the default. Keys:
       git-hide-organisation   -- hide the "owner/" prefix in repo names
       git-hide-prefix         -- hide the "[git]" prefix from announcements
       git-prevent-highlight   -- insert ZWNJ to avoid pinging channel users
@@ -292,6 +295,8 @@ applies to the run's branch.
 
 !rss remove <name>
     Remove a named feed.  (admin)
+    It also stops being announced in every channel that had it; the reply
+    names those channels.
 
 !rss announce list
     List feeds being announced in this channel.
@@ -369,16 +374,20 @@ Example custom format:
 ## Admin commands
 
 ```
-!join <#channel>
-!part [#channel] [reason]
-!say <target> <message>
+!join <#channel> [key]
+!part <#channel> [reason]
+!say <#channel|nick> <message>
 !raw <irc line>
 !networks
 !quit [reason]
 !reload [--purge]
 ```
 
-Channels joined with `!join` are saved per network and joined again every
+`!part` in a channel defaults to that channel; in a PM the channel is
+required. `!networks` shows whether each network is connected.
+`help <command>` gives the usage of any of these.
+
+Channels joined with `!join` (with their key, if given) are saved per network and joined again every
 time the bot connects, after the config's `channels`. `!part` removes a
 channel from that list; a channel listed in the config is still joined on
 the next connect, so take it out of `channels` to drop it for good.
@@ -410,12 +419,16 @@ seconds, doubling with every further wrong password (up to an hour).
 All commands work in a private message to the bot. The `!` prefix is
 optional in PMs — there's no channel chatter to disambiguate from, so
 either form works.  
-Channel-scoped commands take `#channel` right after the subcommand.
-For `rss announce` it may also follow add/remove/list/clear:
+Channel-scoped commands need a `#channel`. For `webhook` it can go
+anywhere after the subcommand; for `rss` it goes right after the
+subcommand (for `rss announce` it may also follow add/remove/list/clear).
+`rss read <feed>` needs no channel:
 
 ```
 /msg gitbot webhook list #mychannel
 /msg gitbot webhook add #mychannel github owner/repo
+/msg gitbot webhook events add #mychannel github owner/repo ci
+/msg gitbot webhook settings #mychannel reset
 /msg gitbot webhook settings #mychannel git-shlink false
 /msg gitbot rss announce #mychannel list
 /msg gitbot rss announce add #mychannel weechat

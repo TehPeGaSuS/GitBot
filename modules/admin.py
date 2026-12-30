@@ -42,22 +42,31 @@ async def handle_command(ctx):
     args = ctx.args
 
     if cmd == "join":
-        if not args:
-            ctx.error("Usage: join <#channel>")
+        if not args or not _is_channel(args[0]):
+            ctx.error(usage(ctx, "join"))
             return
-        ctx.network._raw("JOIN %s" % args[0])
-        ctx.network.remember_channel(args[0])
-        ctx.reply("Joining %s." % args[0])
+        channel, key = args[0], (args[1] if len(args) > 1 else "")
+        ctx.network._raw(("JOIN %s %s" % (channel, key)).rstrip())
+        ctx.network.remember_channel(channel, key)
+        ctx.reply("Joining %s." % channel)
 
     elif cmd == "part":
-        channel = args[0] if args else ctx.target
-        reason  = " ".join(args[1:]) if len(args) > 1 else "Parting"
+        if args and _is_channel(args[0]):
+            channel, args = args[0], args[1:]
+        elif not ctx.is_pm:
+            channel = ctx.target
+        else:
+            ctx.error(usage(ctx, "part"))
+            return
+        reason = " ".join(args) or "Parting"
         ctx.network._raw("PART %s :%s" % (channel, reason))
         ctx.network.forget_channel(channel)
+        if ctx.is_pm:
+            ctx.reply("Leaving %s." % channel)
 
     elif cmd == "say":
         if len(args) < 2:
-            ctx.error("Usage: say <target> <message>")
+            ctx.error(usage(ctx, "say"))
             return
         target = args[0]
         text   = " ".join(args[1:])
@@ -65,13 +74,14 @@ async def handle_command(ctx):
 
     elif cmd == "raw":
         if not args:
-            ctx.error("Usage: raw <irc line>")
+            ctx.error(usage(ctx, "raw"))
             return
         ctx.network._raw(" ".join(args))
 
     elif cmd == "networks":
-        names = list(ctx.bot.networks.keys())
-        ctx.reply("Connected networks: " + ", ".join(names))
+        ctx.reply("Networks: " + ", ".join(
+            "%s (%s)" % (name, "connected" if net.is_registered else "disconnected")
+            for name, net in ctx.bot.networks.items()))
 
     elif cmd == "quit":
         reason = " ".join(args) if args else "Shutting down"
@@ -98,8 +108,26 @@ async def handle_command(ctx):
         detail = " | ".join(parts) if parts else "no network changes"
         ctx.reply("Reload complete — %s." % detail)
 
-    else:
-        ctx.error("Unknown admin command. Available: join part say raw networks quit reload")
+
+USAGE = {
+    "join":     "<#channel> [key] -- join a channel and rejoin it on every connect",
+    "part":     "<#channel> [reason] -- leave a channel and stop rejoining it "
+                "(in a channel, the channel defaults to that one)",
+    "say":      "<#channel|nick> <message> -- make the bot say something",
+    "raw":      "<irc line> -- send a raw IRC line, use with care",
+    "networks": "-- list networks and whether each is connected",
+    "quit":     "[reason] -- disconnect from all networks and exit",
+    "reload":   "[--purge] -- reload config.json; --purge also deletes DB rows "
+                "for removed networks",
+}
+
+
+def usage(ctx, cmd: str) -> str:
+    return "Usage: !%s %s" % (cmd, USAGE[cmd])
+
+
+def _is_channel(name: str) -> bool:
+    return name[:1] in ("#", "&", "+", "!") and len(name) > 1
 
 
 # Wrong auth passwords per (network, user@host): after AUTH_FREE_TRIES

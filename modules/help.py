@@ -23,15 +23,12 @@ COMMANDS = {
                 "-- manage RSS/Atom feed subscriptions",
     "auth":     "auth <password> -- authenticate this session as admin (PM only)",
     "deauth":   "deauth -- drop your authenticated admin session (PM only)",
-    "join":     "join <#channel> -- join a channel (admin)",
-    "part":     "part [#channel] [reason] -- leave a channel (admin)",
-    "say":      "say <target> <message> -- make the bot say something (admin)",
-    "raw":      "raw <irc line> -- send a raw IRC line, use with care (admin)",
-    "networks": "networks -- list connected networks (admin)",
-    "quit":     "quit [reason] -- disconnect from all networks and exit (admin)",
-    "reload":   "reload [--purge] -- reload config.json from disk (admin); "
-                "--purge also deletes DB rows for removed networks",
 }
+
+from modules import admin as _admin  # noqa: E402
+
+COMMANDS.update({name: "%s %s" % (name, line)
+                 for name, line in _admin.USAGE.items()})
 
 ALIASES = {"wh": "webhook"}
 
@@ -73,5 +70,5 @@ async def handle_command(ctx):
                       % (name, ctx.args[1], ", ".join(module.USAGE)))
         return
 
-    ctx.reply("Usage: %s (help %s <subcommand> for details)" % (usage, name)
-              if name in SUBCOMMANDS else "Usage: %s" % usage)
+    ctx.reply("Usage: !%s (help %s <subcommand> for details)" % (usage, name)
+              if name in SUBCOMMANDS else "Usage: !%s" % usage)

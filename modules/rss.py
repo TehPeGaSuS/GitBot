@@ -311,6 +311,14 @@ USAGE = {
     "interval":   "[<seconds>|reset]",
     "hideprefix": "#channel [on|off|reset]",
 }
+# Appended to the usage line, so the three overlapping lists point at each other.
+NOTES = {
+    "list":     " -- every registered feed (see also: feeds, announce list)",
+    "feeds":    " -- feeds announced in a channel, or everywhere with global "
+                "(see also: list)",
+    "announce": " -- list shows this channel's feeds (see also: feeds global)",
+    "read":     " -- in a PM the #channel is only needed without a feed name",
+}
 RESET_WORDS = ("reset", "default", "defaults")
 ANNOUNCE_WORDS = ("add", "remove", "list", "clear")
 
@@ -319,7 +327,9 @@ def usage(ctx, sub: str) -> str:
     args = USAGE[sub]
     if not ctx.is_pm:
         args = args.replace("#channel ", "").replace("#channel", "")
-    return ("Usage: !rss %s %s" % (sub, args)).rstrip()
+    if sub == "read" and ctx.is_pm:
+        args = "[#channel] [<name|url>] [<n>]"
+    return ("Usage: !rss %s %s" % (sub, args)).rstrip() + NOTES.get(sub, "")
 
 
 def _pop_channel(sub: str, rest: list):
@@ -358,7 +368,9 @@ async def handle_command(ctx):
     # For channel-scoped subcommands in a PM, pop #channel from args first.
     if ctx.is_pm and sub in _CHANNEL_SUBCOMMANDS:
         channel, rest = _pop_channel(sub, rest)
-        if channel is None:
+        if channel is None and sub == "read" and rest:
+            pass    # a named feed needs no channel; defaults apply
+        elif channel is None:
             ctx.reply("When messaging me directly, name the channel. %s"
                       % usage(ctx, sub))
             return
@@ -513,9 +525,25 @@ async def _cmd_remove(ctx, rest):
     if name not in feeds:
         ctx.error("No feed named '%s'." % name)
         return
-    del feeds[name]
+    url = feeds.pop(name)
     ctx.bot.db.set_bot("rss-feeds", feeds)
-    ctx.reply("Removed feed '%s'." % name)
+    # Stop announcing it wherever it was, by name or by its URL.
+    dropped = []
+    for net_name, channel, names in ctx.bot.db.find_by_channel_key("rss-announce"):
+        kept = [n for n in names if n != name and n != url]
+        if len(kept) == len(names):
+            continue
+        if kept:
+            ctx.bot.db.set_channel(net_name, channel, "rss-announce", kept)
+        else:
+            ctx.bot.db.del_channel(net_name, channel, "rss-announce")
+        dropped.append(channel if net_name == ctx.net_name
+                       else "%s/%s" % (net_name, channel))
+    if dropped:
+        ctx.reply("Removed feed '%s' and stopped announcing it in %s."
+                  % (name, ", ".join(sorted(dropped))))
+    else:
+        ctx.reply("Removed feed '%s' (it was not announced anywhere)." % name)
 
 
 async def _cmd_announce(ctx, rest):

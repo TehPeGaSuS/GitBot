@@ -349,12 +349,12 @@ def _hook_key(platform: str, name: str) -> str:
 _HOOK = "<github|gitea|gitlab> <owner/repo|owner|org>"
 USAGE = {
     "list":     "",
-    "add":      _HOOK,
+    "add":      _HOOK + " [category ...]",
     "remove":   _HOOK,
     "show":     _HOOK,
     "events":   _HOOK + " [add|remove] [category ...] | reset",
     "branches": _HOOK + " [add|remove] [branch ...] | reset",
-    "settings": "[<setting> <true|false>]",
+    "settings": "[<setting> <true|false|reset>] | reset",
 }
 RESET_WORDS = ("reset", "default", "defaults")
 EDIT_WORDS = {"add": "add", "+": "add",
@@ -405,6 +405,18 @@ def _parse_platform_and_name(rest: list, ctx, sub: str):
     return _hook_key(platform, name), platform, name, rest[2:]
 
 
+def _list_network(ctx):
+    """PM `webhook list` without a channel: every channel on this network."""
+    rows = [(chan, hooks) for net, chan, hooks
+            in ctx.bot.db.find_by_channel_key("git-webhooks")
+            if net == ctx.net_name and hooks]
+    if not rows:
+        ctx.reply("No webhooks registered on %s." % ctx.net_name)
+        return
+    for chan, hooks in sorted(rows):
+        ctx.reply("%s: %s" % (chan, ", ".join(sorted(hooks))))
+
+
 async def handle_command(ctx):
     """Handle !webhook <subcommand> [args…]
 
@@ -427,13 +439,26 @@ async def handle_command(ctx):
     sub = ctx.args[0].lower()
     rest = ctx.args[1:]
 
-    # In a PM the #channel must come right after the subcommand.
+    if sub not in USAGE:
+        ctx.error("Unknown subcommand '%s'. Use: %s" % (sub, " ".join(USAGE)))
+        return
+
+    # In a PM the #channel can go anywhere after the subcommand: no
+    # platform, repo, event or setting name starts with #.
     if ctx.is_pm:
-        channel, rest = ctx.pm_channel(
-            rest, usage(ctx, sub) if sub in USAGE else None)
-        if channel is None:
+        # "+" alone is the add keyword, and branch names may start with
+        # "+" or "!", so only a "#" or "&" word of 2+ characters counts.
+        at = next((i for i, a in enumerate(rest)
+                   if a[:1] in ("#", "&") and len(a) > 1), None)
+        if at is None and sub == "list":
+            _list_network(ctx)
             return
-        ctx._pm_channel = channel
+        if at is None:
+            ctx.reply("When messaging me directly, name the channel. %s"
+                      % usage(ctx, sub))
+            return
+        ctx._pm_channel = rest[at]
+        rest = rest[:at] + rest[at + 1:]
 
     all_hooks: dict = ctx.bot.db.get_channel(
         ctx.net_name, ctx.channel, "git-webhooks", {})
@@ -457,20 +482,26 @@ async def handle_command(ctx):
             ctx.reply("Registered webhooks: %s" % ", ".join(sorted(all_hooks.keys())))
 
     elif sub == "add":
-        key, platform, name, _ = _parse_platform_and_name(rest, ctx, "add")
+        key, platform, name, extra = _parse_platform_and_name(rest, ctx, "add")
         if key is None:
             return
         existing = _find_existing(key)
         if existing:
             ctx.error("A hook for %s already exists." % key)
             return
-        all_hooks[key] = {
-            "events":   DEFAULT_EVENT_CATEGORIES.copy(),
-            "branches": [],
-        }
+        events = [e.lower() for e in extra] or DEFAULT_EVENT_CATEGORIES.copy()
+        unknown = _unknown_events(platform, events)
+        if unknown:
+            categories, _raw = _event_names(platform)
+            ctx.error("Unknown event category %s for %s. Categories: %s "
+                      "(or a raw event name, e.g. push or issues/opened)."
+                      % (", ".join(unknown), platform,
+                         " ".join(sorted(categories))))
+            return
+        all_hooks[key] = {"events": list(dict.fromkeys(events)), "branches": []}
         _save()
         ctx.reply("Added webhook for %s (events: %s)"
-                  % (key, ", ".join(DEFAULT_EVENT_CATEGORIES)))
+                  % (key, ", ".join(all_hooks[key]["events"])))
 
     elif sub == "remove":
         key, platform, name, _ = _parse_platform_and_name(rest, ctx, "remove")
@@ -580,6 +611,10 @@ async def handle_command(ctx):
             }
             ctx.reply("Webhook settings: " +
                       " | ".join("%s=%s" % (k, v) for k, v in opts.items()))
+        elif len(rest) == 1 and rest[0].lower() in RESET_WORDS:
+            for key in SETTINGS:
+                ctx.bot.db.del_channel(ctx.net_name, ctx.channel, key)
+            ctx.reply("Webhook settings reset to the defaults.")
         else:
             if len(rest) < 2:
                 ctx.error(usage(ctx, "settings"))
@@ -588,15 +623,17 @@ async def handle_command(ctx):
             if key not in SETTINGS:
                 ctx.error("Unknown setting. Allowed: %s" % ", ".join(sorted(SETTINGS)))
                 return
+            if word in RESET_WORDS:
+                ctx.bot.db.del_channel(ctx.net_name, ctx.channel, key)
+                ctx.reply("%s reset to the default (%s)."
+                          % (key, key == "git-shlink"))
+                return
             if word not in TRUE_WORDS + FALSE_WORDS:
-                ctx.error("Use true or false: !webhook settings %s <true|false>" % key)
+                ctx.error("Use true, false or reset: !webhook settings %s "
+                          "<true|false|reset>" % key)
                 return
             val = word in TRUE_WORDS
             ctx.bot.db.set_channel(ctx.net_name, ctx.channel, key, val)
             ctx.reply("Set %s = %s" % (key, val))
 
-    else:
-        ctx.error(
-            "Unknown subcommand '%s'. Use: list add remove events branches show settings"
-            % sub
-        )
+

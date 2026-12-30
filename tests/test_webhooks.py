@@ -200,13 +200,13 @@ class TestCommandValidation(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Usage: !webhook events", ctx.error.call_args[0][0])
         ctx = await self.run_command(["settings", "git-shlink"])
         self.assertEqual(ctx.error.call_args[0][0],
-                         "Usage: !webhook settings [<setting> <true|false>]")
+                         "Usage: !webhook settings [<setting> <true|false|reset>] | reset")
         ctx = await self.run_command([])
         self.assertIn("shows its syntax", ctx.reply.call_args[0][0])
 
     async def test_settings_need_true_or_false(self):
         ctx = await self.run_command(["settings", "git-shlink", "ture"])
-        self.assertIn("Use true or false", ctx.error.call_args[0][0])
+        self.assertIn("Use true, false or reset", ctx.error.call_args[0][0])
         ctx.bot.db.set_channel.assert_not_called()
         ctx = await self.run_command(["settings", "git-shlink", "off"])
         ctx.bot.db.set_channel.assert_called_once_with(
@@ -215,3 +215,59 @@ class TestCommandValidation(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PMCtx(mock.Mock):
+    @property
+    def channel(self):
+        return self._pm_channel
+
+
+class TestWebhookPM(unittest.IsolatedAsyncioTestCase):
+    async def run_pm(self, args, rows=()):
+        ctx = PMCtx()
+        ctx._pm_channel = None
+        ctx.is_admin, ctx.is_pm, ctx.args = True, True, args
+        ctx.net_name = "net"
+        ctx.bot.db.get_channel.return_value = {
+            "github:o/r": {"events": ["code"], "branches": []}}
+        ctx.bot.db.find_by_channel_key.return_value = list(rows)
+        await webhooks.handle_command(ctx)
+        return ctx
+
+    async def test_channel_anywhere(self):
+        ctx = await self.run_pm(["events", "add", "#gitlog", "github", "o/r", "ci"])
+        ctx.error.assert_not_called()
+        self.assertEqual(ctx._pm_channel, "#gitlog")
+        self.assertEqual(ctx.bot.db.set_channel.call_args[0][1], "#gitlog")
+
+    async def test_unknown_subcommand_before_channel(self):
+        ctx = await self.run_pm(["evnts", "github", "o/r"])
+        self.assertIn("Unknown subcommand 'evnts'", ctx.error.call_args[0][0])
+
+    async def test_list_whole_network(self):
+        ctx = await self.run_pm(["list"], rows=[
+            ("net", "#b", {"github:x/y": {}}), ("other", "#z", {"github:q/q": {}}),
+            ("net", "#a", {"gitea:o/r": {}})])
+        self.assertEqual([c[0][0] for c in ctx.reply.call_args_list],
+                         ["#a: gitea:o/r", "#b: github:x/y"])
+
+    async def test_add_with_events(self):
+        ctx = await self.run_pm(["add", "#c", "github", "new/repo", "ci", "pr"])
+        hooks = ctx.bot.db.set_channel.call_args[0][3]
+        self.assertEqual(hooks["github:new/repo"]["events"], ["ci", "pr"])
+        ctx = await self.run_pm(["add", "#c", "github", "new/repo", "cii"])
+        self.assertIn("Unknown event category cii", ctx.error.call_args[0][0])
+
+    async def test_settings_reset(self):
+        ctx = await self.run_pm(["settings", "#c", "git-shlink", "reset"])
+        ctx.bot.db.del_channel.assert_called_once_with("net", "#c", "git-shlink")
+        ctx = await self.run_pm(["settings", "#c", "reset"])
+        self.assertEqual(ctx.bot.db.del_channel.call_count, len(webhooks.SETTINGS))
+
+    async def test_plus_keyword_is_not_a_channel(self):
+        ctx = await self.run_pm(["events", "github", "o/r", "+", "ci", "#gitlog"])
+        ctx.error.assert_not_called()
+        self.assertEqual(ctx._pm_channel, "#gitlog")
+        self.assertEqual(ctx.bot.db.set_channel.call_args[0][3]["github:o/r"]["events"],
+                         ["code", "ci"])

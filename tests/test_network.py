@@ -194,6 +194,60 @@ class TestSavedChannels(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(net.saved_channels(), [])
 
 
+class TestAdminCommands(unittest.IsolatedAsyncioTestCase):
+    async def admin(self, net, cmd, args, pm=True):
+        from modules import admin
+        ctx = mock.Mock()
+        ctx.network, ctx.is_admin, ctx.is_pm = net, True, pm
+        ctx.command, ctx.args = cmd, args
+        ctx.target = "gitbot" if pm else "#a"
+        await admin.handle_command(ctx)
+        return ctx
+
+    async def test_join_key_saved_and_rejoined(self):
+        net = make_network()
+        await self.admin(net, "join", ["#secret", "pass"])
+        self.assertEqual(sent(net), ["JOIN #secret pass"])
+        await net._handle_line(":irc.example 001 gitbot :Welcome")
+        self.assertIn("JOIN #secret pass", sent(net))
+        await self.admin(net, "join", ["#SECRET"])     # no key: keeps the old one
+        self.assertEqual(net.saved_channels(), ["#secret pass"])
+        net.forget_channel("#Secret")
+        self.assertEqual(net.saved_channels(), [])
+
+    def test_saved_key_used_for_config_channel(self):
+        net = make_network()
+        net.remember_channel("#b", "secret")
+        self.assertEqual(net.autojoin_channels(), ["#a", "#b secret"])
+
+    async def test_join_needs_channel(self):
+        net = make_network()
+        ctx = await self.admin(net, "join", ["foo"])
+        self.assertIn("Usage: !join <#channel>", ctx.error.call_args[0][0])
+        self.assertEqual(sent(net), [])
+
+    async def test_part_in_pm_needs_channel(self):
+        net = make_network()
+        ctx = await self.admin(net, "part", ["bye"])
+        self.assertIn("Usage: !part", ctx.error.call_args[0][0])
+        self.assertEqual(sent(net), [])
+
+    async def test_part_reason_without_channel_in_channel(self):
+        net = make_network()
+        await self.admin(net, "part", ["see", "you"], pm=False)
+        self.assertEqual(sent(net), ["PART #a :see you"])
+
+    async def test_networks_shows_state(self):
+        net = make_network()
+        ctx = mock.Mock()
+        ctx.network, ctx.is_admin, ctx.is_pm = net, True, True
+        ctx.command, ctx.args = "networks", []
+        ctx.bot.networks = {"test": net}
+        from modules import admin
+        await admin.handle_command(ctx)
+        self.assertEqual(ctx.reply.call_args[0][0], "Networks: test (disconnected)")
+
+
 class TestSasl(unittest.IsolatedAsyncioTestCase):
     async def test_uses_account_name(self):
         net = make_network(sasl_password="pw", sasl_username="account")

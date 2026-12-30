@@ -326,8 +326,8 @@ mean — add `#channel` right after the subcommand:
 ```
 
 Changed a setting and want the original back? `reset` works for
-`rss format`, `rss hideprefix`, `rss interval`, `webhook events` and
-`webhook branches`. `rss announce clear` stops every feed in a channel.
+`rss format`, `rss hideprefix`, `rss interval`, `webhook events`,
+`webhook branches` and `webhook settings`. `rss announce clear` stops every feed in a channel.
 Not sure of a command's syntax? `/msg mybot help rss announce` (or any
 other rss/webhook subcommand) tells you.
 
@@ -549,7 +549,7 @@ Available variables:
 | Command | What it does |
 |---|---|
 | `!webhook list` | List hooks registered in this channel |
-| `!webhook add github\|gitea\|gitlab owner/repo` | Register a new hook |
+| `!webhook add github\|gitea\|gitlab owner/repo [category ...]` | Register a new hook (default events, or the ones listed) |
 | `!webhook remove github\|gitea\|gitlab owner/repo` | Remove a hook |
 | `!webhook events github\|gitea\|gitlab hook [add\|remove] [cats…]` | Show, change or set event category filter (no add/remove = replace) |
 | `!webhook branches github\|gitea\|gitlab hook [add\|remove] [br…]` | Show, change or set branch filter (empty = all) |
@@ -557,6 +557,7 @@ Available variables:
 | `!webhook settings` | Show display settings |
 | `!webhook settings git-prevent-highlight true` | Prevent bot from pinging nicks |
 | `!webhook settings git-hide-prefix true` | Hide the `[git]` prefix |
+| `!webhook settings reset` | Put every display setting back to the default |
 
 ### RSS commands
 
@@ -564,7 +565,7 @@ Available variables:
 |---|---|---|
 | `!rss list` | anyone | List named feeds |
 | `!rss add name url` | admin | Register a named feed |
-| `!rss remove name` | admin | Remove a named feed |
+| `!rss remove name` | admin | Remove a named feed (and stop announcing it everywhere) |
 | `!rss announce list` | anyone | List feeds announced here |
 | `!rss announce add name` | admin | Start announcing in this channel |
 | `!rss announce remove name` | admin | Stop announcing |
@@ -578,11 +579,11 @@ Available variables:
 
 | Command | What it does |
 |---|---|
-| `!join #channel` | Make the bot join a channel |
-| `!part [#channel]` | Make the bot leave a channel |
+| `!join #channel [key]` | Make the bot join a channel (and rejoin it on every connect) |
+| `!part [#channel]` | Make the bot leave a channel (in a PM the channel is required) |
 | `!say target message` | Make the bot say something |
 | `!raw irc line` | Send a raw IRC line |
-| `!networks` | List all connected networks |
+| `!networks` | List networks and whether each is connected |
 | `!quit [reason]` | Disconnect and exit |
 | `!reload [--purge]` | Reload config.json from disk (`--purge` also deletes DB rows for removed networks) |
 | `auth password` (PM only) | Log this session in as admin using the global `auth_password` |

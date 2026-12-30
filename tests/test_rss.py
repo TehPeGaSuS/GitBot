@@ -146,6 +146,28 @@ class TestRssCommand(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Usage: !rss announce <add|remove>", self.said(ctx))
 
 
+    async def test_remove_stops_announcing_everywhere(self):
+        url = "https://weechat.org/feed"
+        self.db.chan[("net", "#a", "rss-announce")] = ["weechat", "other"]
+        self.db.chan[("net", "#b", "rss-announce")] = [url]
+        self.db.chan[("net2", "#c", "rss-announce")] = ["weechat"]
+        self.db.chan[("net", "#d", "rss-announce")] = ["other"]
+        self.db.find_by_channel_key = lambda key: [
+            (n, c, v) for (n, c, k), v in list(self.db.chan.items()) if k == key]
+        ctx = await self.run_cmd(["remove", "weechat"])
+        self.assertEqual(self.db.chan[("net", "#a", "rss-announce")], ["other"])
+        self.assertNotIn(("net", "#b", "rss-announce"), self.db.chan)
+        self.assertNotIn(("net2", "#c", "rss-announce"), self.db.chan)
+        self.assertEqual(self.db.chan[("net", "#d", "rss-announce")], ["other"])
+        self.assertIn("stopped announcing it in #a, #b, net2/#c", self.said(ctx))
+
+    async def test_read_in_pm_without_channel(self):
+        from modules import rss
+        with mock.patch.object(rss, "_cmd_read", mock.AsyncMock()) as read:
+            ctx = await self.run_cmd(["read", "weechat"])
+        read.assert_awaited_once()
+        self.assertNotIn("name the channel", self.said(ctx))
+
 class TestHelpSubcommands(unittest.IsolatedAsyncioTestCase):
     async def help(self, *args):
         from modules import help as help_mod
@@ -163,3 +185,4 @@ class TestHelpSubcommands(unittest.IsolatedAsyncioTestCase):
 
     async def test_unknown_subcommand(self):
         self.assertIn("Use one of:", await self.help("rss", "nope"))
+
