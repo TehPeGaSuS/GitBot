@@ -35,7 +35,6 @@ python bot.py config.json
 | `webhook.secret` | `""` | HMAC secret (GitHub/Gitea) or token (GitLab). **Required**: without it the webhook server doesn't start |
 | `webhook.allow_unsigned` | `false` | Set to `true` to run without a secret anyway. Then anyone who finds the URL can make the bot post in your channels |
 | `auth_password` | `""` | Global password for `!auth` (PM-only admin login); leave empty to disable |
-| `admins` | `[]` | `nick!user@host` masks that are admins on **every** network (e.g. your cloak). Services accounts only go in each network's `admin_accounts` |
 | `shlink.url` | `""` | Base URL of your [Shlink](https://shlink.io) instance |
 | `shlink.api_key` | `""` | Shlink REST API key |
 | `db_path` | `data/gitbot.db` | SQLite database path |
@@ -71,10 +70,10 @@ python bot.py config.json
 network: when the server offers the IRCv3 `account-tag` capability, each
 message carries the account its sender is identified to, so you're
 recognised with no password and no hostmask to keep up to date. Entries in
-`admins` are always hostmasks. A top-level `admins` list in `config.json`
-counts on every network; accounts can't be global, because anyone may
-register the same account name on another network. More entries can be
-added from IRC with `!admins` (see below).  
+`admins` are always hostmasks. Admins are set per network only, never for
+all networks at once: the same nick, cloak or account name can belong to
+different people on different networks. More entries can be added from IRC
+with `!admins` (see below).  
 `sasl_password` enables SASL PLAIN authentication, with the account name in
 `sasl_username` (defaults to `nick`). If SASL fails, the bot logs it and
 connects without it.  
@@ -405,17 +404,15 @@ the next connect, so take it out of `channels` to drop it for good.
 
 ```
 !admins list
-!admins add [global] <nick!user@host|account> ...
-!admins remove [global] <nick!user@host|account> ...
+!admins add <nick!user@host|account> ...
+!admins remove <nick!user@host|account> ...
 ```
 
 Entries containing `!` or `@` are hostmasks; anything else is a services
-account (compared without case). Without `global` they apply to the current
-network. With `global` they apply to every network: only hostmasks are
-allowed there, and only global admins (a mask in the top-level `admins` or
-the saved global list) may change it. Entries are saved in the database,
-beside the lists in `config.json`; `list` shows both, sent by PM, and
-entries from the config can only be removed by editing it (then `!reload`).
+account (compared without case). They apply to the network you send the
+command on. Entries are saved in the database, beside the lists in
+`config.json`; `list` shows both, sent by PM, and entries from the config
+can only be removed by editing it (then `!reload`).
 
 ## Authenticating as admin (PM only)
 

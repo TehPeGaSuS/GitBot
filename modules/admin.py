@@ -12,7 +12,7 @@ Basic bot administration commands.
   !quit [reason]                -- disconnect from all networks and exit
   !reload [--purge]             -- reload config from disk (--purge deletes
                                     DB rows for networks removed from config)
-  !admins list|add|remove [global] <mask|account>  -- manage admins
+  !admins list|add|remove <mask|account>  -- manage this network's admins
   auth [password]                -- authenticate this session as admin (PM only);
                                     without a password, by services account (WHOIS)
   deauth                         -- drop your authenticated admin session (PM only)
@@ -124,8 +124,8 @@ USAGE = {
     "quit":     "[reason] -- disconnect from all networks and exit",
     "reload":   "[--purge] -- reload config.json; --purge also deletes DB rows "
                 "for removed networks",
-    "admins":   "list | add|remove [global] <nick!user@host|account> ... -- manage "
-                "admins for this network, or with global for every network",
+    "admins":   "list | add|remove <nick!user@host|account> ... -- manage "
+                "admins for this network",
 }
 
 
@@ -135,49 +135,28 @@ def _admins(ctx, args):
     net = ctx.network
     sub = args[0].lower() if args else ""
     if sub == "list":
-        cfg = ctx.bot.config
         groups = [
-            ("global (config)", list(cfg.admins)),
-            ("global", net.saved_admins("*")),
-            ("%s (config)" % net.name,
-             list(net.config.admins) + list(net.config.admin_accounts)),
-            (net.name, net.saved_admins(net.name)),
+            ("config", list(net.config.admins) + list(net.config.admin_accounts)),
+            ("saved", net.saved_admins()),
         ]
         shown = ["%s: %s" % (label, ", ".join(items))
                  for label, items in groups if items]
         # Always privately: the list says which accounts and hosts to aim for.
         net.send_privmsg(ctx.nick,
-            "Admins -- " + (" | ".join(shown) if shown else "none"))
+            "Admins on %s -- %s" % (net.name, " | ".join(shown) if shown else "none"))
         return
     if sub not in ("add", "remove", "del") or len(args) < 2:
         ctx.error(usage(ctx, "admins"))
         return
     rest = args[1:]
-    scope, where = net.name, "on %s" % net.name
-    if rest[0].lower() == "global":
-        if not net.is_global_admin(ctx.hostmask):
-            ctx.error("Only global admins (a hostmask in the top-level "
-                      "admins of config.json, or added with global) can "
-                      "change the global list.")
-            return
-        scope, where, rest = "*", "on every network", rest[1:]
-    if not rest:
-        ctx.error(usage(ctx, "admins"))
-        return
-    if scope == "*" and sub == "add":
-        accounts = [e for e in rest if not is_mask(e)]
-        if accounts:
-            ctx.error("Global admins must be nick!user@host masks; services "
-                      "accounts only count per network (anyone can register "
-                      "the same name elsewhere): %s" % ", ".join(accounts))
-            return
+    where = "on %s" % net.name
     bad = [e for e in rest if is_mask(e) and not _valid_mask(e)]
     if bad:
         ctx.error("Not a nick!user@host mask: %s" % ", ".join(bad))
         return
 
-    key = "admins:%s" % scope
-    saved = net.saved_admins(scope)
+    key = "admins:%s" % net.name
+    saved = net.saved_admins()
     folded = {e.casefold(): e for e in saved}
     if sub == "add":
         new = [e for e in dict.fromkeys(rest) if e.casefold() not in folded]
@@ -200,7 +179,8 @@ def _admins(ctx, args):
     if gone:
         msg.append("Removed admins %s: %s" % (where, ", ".join(gone)))
     if missing:
-        cfg_entries = {e.casefold() for e in _config_entries(ctx, scope)}
+        cfg_entries = {e.casefold() for e in
+                       list(net.config.admins) + list(net.config.admin_accounts)}
         in_cfg = [e for e in missing if e.casefold() in cfg_entries]
         other = [e for e in missing if e.casefold() not in cfg_entries]
         if in_cfg:
@@ -208,13 +188,6 @@ def _admins(ctx, args):
         if other:
             msg.append("Not saved as admins %s: %s" % (where, ", ".join(other)))
     ctx.reply(" | ".join(msg))
-
-
-def _config_entries(ctx, scope):
-    if scope == "*":
-        return list(ctx.bot.config.admins)
-    cfg = ctx.network.config
-    return list(cfg.admins) + list(cfg.admin_accounts)
 
 
 def _valid_mask(mask: str) -> bool:

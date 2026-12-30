@@ -308,17 +308,15 @@ you're an admin whenever you're identified, from any host. If the bot
 doesn't recognise you, `/msg mybot auth` (no password) makes it check you
 with WHOIS.
 
-**Same admins on every network?** Put `"admins"` at the top level of
-config.json (next to `"auth_password"`), e.g. your cloak `"*!*@your.cloak"`.
-Those count on all networks. Accounts can't go there: an account name only
-means something on its own network, where you registered it.
+Admins are always set **per network**. There's no list for all networks:
+the same nick, cloak or account name can belong to someone else on another
+network.
 
 You can also add and remove admins from IRC, without editing config.json:
 
 ```
 !admins list
 !admins add YourAccount
-!admins add global *!*@your.cloak     (global admins only)
 !admins remove YourAccount
 ```
 
@@ -612,7 +610,7 @@ Available variables:
 | `!networks` | List networks and whether each is connected |
 | `!quit [reason]` | Disconnect and exit |
 | `!reload [--purge]` | Reload config.json from disk (`--purge` also deletes DB rows for removed networks) |
-| `!admins list` / `add` / `remove [global] entry` | Show, add or remove admins (hostmasks or services accounts); `global` = every network |
+| `!admins list` / `add` / `remove entry` | Show, add or remove this network's admins (hostmasks or services accounts) |
 | `auth password` (PM only) | Log this session in as admin using the global `auth_password` |
 | `auth` (PM only, no password) | Log in if your services account (checked with WHOIS) is an admin |
 | `deauth` (PM only) | Drop this session's admin login early |

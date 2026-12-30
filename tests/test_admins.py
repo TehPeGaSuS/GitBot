@@ -1,5 +1,5 @@
-"""Admins by services account (account-tag, WHOIS auth), global admins in
-config, and the `admins` command."""
+"""Admins by services account (account-tag, WHOIS auth), per network only,
+and the `admins` command."""
 
 import unittest
 from unittest import mock
@@ -71,11 +71,10 @@ class TestAccountTag(unittest.IsolatedAsyncioTestCase):
         net = make_network(admins=["Vitor"])
         self.assertFalse(Bot._is_admin(None, net, "x!y@z", "x", "Vitor"))
 
-    def test_global_mask(self):
+    def test_top_level_admins_ignored(self):
         net = make_network()
         net.bot.config.admins = ["*!*@my.cloak"]
-        self.assertTrue(Bot._is_admin(None, net, "a!b@my.cloak", "a"))
-        self.assertFalse(Bot._is_admin(None, net, "a!b@other", "a"))
+        self.assertFalse(Bot._is_admin(None, net, "a!b@my.cloak", "a"))
 
 
 class TestAuthByAccount(unittest.IsolatedAsyncioTestCase):
@@ -131,7 +130,6 @@ class TestAuthByAccount(unittest.IsolatedAsyncioTestCase):
 class TestAdminsCommand(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.net = make_network(admins=["me!*@*"], admin_accounts=["Acc"])
-        self.net.bot.config.admins = ["*!*@root.cloak"]
         self.net._registered = True
 
     async def run_cmd(self, *args, hostmask="r!u@root.cloak"):
@@ -148,35 +146,24 @@ class TestAdminsCommand(unittest.IsolatedAsyncioTestCase):
     async def test_add_list_remove(self):
         self.assertIn("Added admins on test: Bob, *!*@cloak",
                       await self.run_cmd("add", "Bob", "*!*@cloak"))
-        self.assertIn("Added admins on every network: *!*@ann",
-                      await self.run_cmd("add", "global", "*!*@ann"))
-        self.assertIn("must be nick!user@host",
-                      await self.run_cmd("add", "global", "Ann"))
         self.assertIn("Already", await self.run_cmd("add", "bob"))
         self.assertTrue(Bot._is_admin(None, self.net, "x!y@z", "x", "BOB"))
         self.assertTrue(Bot._is_admin(None, self.net, "x!y@cloak", "x"))
         self.assertEqual(
             await self.run_cmd("list"),
-            "Admins -- global (config): *!*@root.cloak | global: *!*@ann "
-            "| test (config): me!*@*, Acc | test: Bob, *!*@cloak")
+            "Admins on test -- config: me!*@*, Acc | saved: Bob, *!*@cloak")
         out = await self.run_cmd("remove", "bob", "me!*@*", "nobody")
         self.assertIn("Removed admins on test: Bob", out)
         self.assertIn("In config.json, edit it there: me!*@*", out)
         self.assertIn("Not saved as admins on test: nobody", out)
-        await self.run_cmd("remove", "global", "*!*@ANN")
-        self.assertEqual(self.net.saved_admins("*"), [])
+        await self.run_cmd("remove", "*!*@CLOAK")
+        self.assertEqual(self.net.saved_admins(), [])
 
     async def test_bad_mask_and_usage(self):
         self.assertIn("Not a nick!user@host", await self.run_cmd("add", "foo@bar"))
         self.assertIn("Usage: !admins", await self.run_cmd("add"))
-        self.assertIn("Usage: !admins", await self.run_cmd("add", "global"))
-
-    async def test_only_global_admins_change_global(self):
-        out = await self.run_cmd("add", "global", "*!*@mine", hostmask="me!u@net")
-        self.assertIn("Only global admins", out)
-        self.assertEqual(self.net.saved_admins("*"), [])
 
     def test_purge_drops_saved_admins(self):
         self.net.bot.db.set_bot("admins:test", ["Bob"])
         self.net.bot.db.purge_network("test")
-        self.assertEqual(self.net.saved_admins("test"), [])
+        self.assertEqual(self.net.saved_admins(), [])

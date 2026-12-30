@@ -78,14 +78,12 @@ class Config:
         self.log_stdout: bool = data.get("log_stdout", True)
         self.log_rotate_days: int = data.get("log_rotate_days", 0)  # 0 = no rotation
         self.auth_password: str = data.get("auth_password", "")  # global session auth password
-        # nick!user@host masks that are admins on every network (e.g. a
-        # cloak). There's no global admin_accounts on purpose: an account
-        # name belongs to one network's services.
-        self.admins: list = data.get("admins", [])
-        if data.get("admin_accounts"):
-            log.warning("Top-level admin_accounts is ignored: services "
-                        "accounts only count per network (put them in each "
-                        "network's admin_accounts)")
+        # Admins are per network only: the same nick, cloak or account name
+        # can belong to different people on different networks.
+        for key in ("admins", "admin_accounts"):
+            if data.get(key):
+                log.warning("Top-level %s is ignored: admins are set per "
+                            "network (each network's %s)", key, key)
 
     def reload(self):
         self.__init__(self.path)

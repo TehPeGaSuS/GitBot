@@ -67,12 +67,6 @@
     "commit_lines_max": 3
   },
 
-  // nick!user@host masks that are admins on every network, on top of each
-  // network's own lists (e.g. your cloak). Services accounts can't go here:
-  // an account name only means something on its own network, so put them in
-  // each network's "admin_accounts".
-  "admins": [],
-
   "auth_password": "",
   "db_path":      "data/gitbot.db",
   "rss_interval": 300,

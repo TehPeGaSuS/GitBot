@@ -14,7 +14,6 @@ It handles:
 """
 
 import asyncio
-import fnmatch
 import base64
 import logging
 import ssl
@@ -642,30 +641,20 @@ class Network:
         self._whois_pending[nick.lower()] = [callback, None, userhost, None]
         self._raw("WHOIS %s" % nick)
 
-    # Admin lists: the config's global masks and per-network masks and
-    # accounts, plus the ones saved with the `admins` command (bot settings
-    # "admins:*" for every network, masks only, "admins:<network>" for this
-    # one). Saved entries with ! or @ are nick!user@host masks; the rest are
-    # services accounts. Accounts are never global: an account name belongs
-    # to one network's services, and anyone may register it on another.
-    def saved_admins(self, scope: str) -> list:
-        return list(self.bot.db.get_bot("admins:%s" % scope, []))
-
-    def global_admin_masks(self) -> list:
-        return (list(getattr(self.bot.config, "admins", []) or [])
-                + [e for e in self.saved_admins("*") if is_mask(e)])
+    # Admin lists, per network only (the same nick, cloak or account name can
+    # belong to different people on different networks): the network's
+    # config masks and accounts, plus the ones saved with the `admins`
+    # command (bot setting "admins:<network>"). Saved entries with ! or @
+    # are nick!user@host masks; the rest are services accounts.
+    def saved_admins(self) -> list:
+        return list(self.bot.db.get_bot("admins:%s" % self.name, []))
 
     def admin_entries(self) -> typing.Tuple[list, list]:
-        saved = self.saved_admins(self.name)
-        masks = (self.global_admin_masks() + list(self.config.admins)
-                 + [e for e in saved if is_mask(e)])
+        saved = self.saved_admins()
+        masks = list(self.config.admins) + [e for e in saved if is_mask(e)]
         accounts = (list(self.config.admin_accounts)
                     + [e for e in saved if not is_mask(e)])
         return masks, accounts
-
-    def is_global_admin(self, hostmask: str) -> bool:
-        return any(fnmatch.fnmatchcase(hostmask, p)
-                   for p in self.global_admin_masks())
 
     def is_admin_account(self, account: str) -> bool:
         if not account:
